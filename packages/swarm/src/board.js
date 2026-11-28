@@ -1755,24 +1755,37 @@ export function transition(board, actorSessionId, action) {
     }
     case 'startTask': {
       if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
-      else if (draft.runStatus === 'running') outcome = fail(ERRORS.BUSY, 'a task is running; use /swarm finish before starting another');
+      else if (['starting', 'running'].includes(draft.runStatus)) outcome = fail(ERRORS.BUSY, 'a task is running; use /swarm finish before starting another');
       else if (typeof action.task !== 'string' || !action.task.trim() || !isValidSessionId(action.messageId)) outcome = fail(ERRORS.INVALID_ARGUMENT, 'a nonempty task and message id are required');
       else if (byteLength(action.task) > draft.limits.maxPlanBytes) outcome = fail(ERRORS.LIMIT, `task exceeds ${draft.limits.maxPlanBytes} bytes`);
       else {
         const runs = draft.runs ??= [];
-        runs.push({ task: action.task, messageId: action.messageId, startedAt: now });
+        runs.push({ task: action.task, messageId: action.messageId, startedAt: now, awaitingKickoff: true });
         if (byteLength(JSON.stringify(runs)) > draft.limits.maxBoardBytes) outcome = fail(ERRORS.LIMIT, 'task history is full; start in a new root session');
         else {
-          draft.runStatus = 'running';
+          draft.runStatus = 'starting';
           outcome = ok();
         }
+      }
+      break;
+    }
+    case 'queueTask':
+    case 'confirmTask': {
+      const run = draft.runs?.at(-1);
+      const queued = action.type === 'queueTask';
+      if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
+      else if (draft.runStatus !== (queued ? 'starting' : 'running') || !run?.awaitingKickoff || run.messageId !== action.messageId) outcome = fail(ERRORS.INVALID_STATE, 'task is no longer awaiting this kickoff');
+      else {
+        if (queued) draft.runStatus = 'running'; // visible to the first tool/prompt assembly
+        else run.awaitingKickoff = false; // distinguish this receipt from older (unmarked) runs
+        outcome = ok();
       }
       break;
     }
     case 'endTask': {
       const run = draft.runs?.at(-1);
       if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
-      else if (draft.runStatus !== 'running' || !run || run.messageId !== action.messageId) outcome = fail(ERRORS.INVALID_STATE, 'task is no longer current');
+      else if (!['starting', 'running'].includes(draft.runStatus) || !run || run.messageId !== action.messageId) outcome = fail(ERRORS.INVALID_STATE, 'task is no longer current');
       else if (!['failed', 'finished'].includes(action.status)) outcome = fail(ERRORS.INVALID_ARGUMENT, 'invalid task outcome');
       else {
         run.status = draft.runStatus = action.status;
