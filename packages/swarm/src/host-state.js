@@ -1,4 +1,4 @@
-import { HostError, failure, isPlainObject } from './host-format.js';
+import { HostError, asHostError, failure, isPlainObject, oneLine } from './host-format.js';
 
 const KEY_PREFIX = 'swarm_';
 const SAFE_ROOT = /^[A-Za-z0-9_-]{1,120}$/;
@@ -135,6 +135,24 @@ export class BoardState {
       role: self?.role ?? null,
       status: self?.status ?? null,
     };
+  }
+
+  /** Admit the task and create a board (only if missing) in one durable write. */
+  async startTask(agent, task, messageId) {
+    if (!agent || this.rootAgent(agent.id) !== agent || this.ctx.subagents.rootOf(agent) !== agent || this.resolve(agent)?.isRoot === false) {
+      throw failure('FORBIDDEN', 'only the live root session can start a swarm task');
+    }
+    const key = boardKey(agent.id);
+    await this.store.transact(key, current => {
+      const now = Date.now();
+      const board = current ?? this.api.newBoard(agent.id, oneLine(task, 120), {
+        coordinator: { sessionId: agent.id, name: 'lead' }, now,
+      });
+      const { state, result } = this.api.transition(board, agent.id, { type: 'startTask', task, messageId, now });
+      if (!result.ok) throw failure(result.code, result.message);
+      return { state };
+    });
+    this.remember(this.store.get(key));
   }
 
   async create(rootAgent, title = 'Swarm', name = 'lead') {

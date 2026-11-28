@@ -94,16 +94,6 @@ export function splitWords(raw) {
   return words;
 }
 
-/**
- * Parse raw command input. DSH passes text without the leading slash in most
- * builds, but tolerate `/swarm ...` too so the same helper works from tests.
- */
-export function parseSwarmInput(raw) {
-  const words = splitWords(raw);
-  if (words[0] === 'swarm' || words[0] === '/swarm') words.shift();
-  return words;
-}
-
 export function takeFlag(words, name) {
   const index = words.indexOf(name);
   if (index === -1) return null;

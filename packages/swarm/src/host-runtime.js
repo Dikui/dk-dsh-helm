@@ -8,6 +8,7 @@ import {
   truncateText,
 } from './host-format.js';
 import { buildPublicView } from './host-view.js';
+import { COORDINATOR_POLICY, hasTeammate, rootParticipates } from './coordinator.js';
 import { WalletAlerts } from './quota-watch.js';
 import { startStallMonitor } from './stall-monitor.js';
 import {
@@ -32,25 +33,8 @@ const SWITCH_TIMEOUT_MS = 5_000;
 // member running under an unconfirmed route.
 const SWITCH_CONTINUATION_TIMEOUT_MS = 60_000;
 
-// Swarm is a capability switch, not a start button: enabling it only injects the
-// tools. A lead that has never used Swarm gets no signal to consider it, so the
-// first step on an empty board carries this one-shot hint.
-const EMPTY_BOARD_NOTICE = [
-  '[Swarm] Swarm is switched on for this session, but the board still has no teammates.',
-  'If this task is worth splitting, set the goal and add members (swarm action "goal" then "add",',
-  'or /swarm goal ... and /swarm add <name> <task>); the board already exists, so /swarm init is not needed.',
-  'Ignore this notice if working alone is enough. It is delivered once.',
-].join(' ');
-
 function nowMs() {
   return Date.now();
-}
-
-// Count teammates that still carry the board: the lead alone is not a swarm.
-function hasTeammate(board) {
-  return Object.values(board.members ?? {}).some(
-    (member) => member && member.role !== 'coordinator' && member.status !== 'killed',
-  );
 }
 
 function isQuotaFailure(failureValue) {
@@ -116,6 +100,7 @@ export class SwarmHost {
     this.retiredActivations = new WeakSet();
     this.inflightAdds = new Map();
     this.drains = new Map();
+    this.startingTasks = new Set();
     // Disposals that could not be confirmed, scoped by root. finish retries
     // these on later calls instead of forgetting a possibly live child.
     this.unconfirmedDisposals = new Map();
@@ -154,6 +139,11 @@ export class SwarmHost {
 
   async start() {
     await this.state.load();
+    const off = this.ctx.systemPrompt.section({
+      name: 'swarm.coordinator', order: 600, interpolate: false,
+      text: ({agent}) => !this.disposed && agent && this.state.board(agent.id)?.runStatus === 'running' ? COORDINATOR_POLICY : '',
+    });
+    if (typeof off === 'function') this.off.push(off);
     this.installEvents();
     this.interval = setInterval(() => {
       this.walletAlerts.poll().catch(error => this.log('warn', 'balance alert check failed', error));
@@ -164,7 +154,7 @@ export class SwarmHost {
       const disposer = startStallMonitor({
         list: () => this.state.roots()
           .map((root) => this.state.board(root))
-          .filter((board) => board && board.enabled !== false),
+          .filter(rootParticipates),
         notify: (rootId, message) => this.steerRoot(rootId, message, 'Swarm board reminder'),
         ack: async (rootId, alert) => {
           const {result} = await this.state.act(rootId, rootId, {type:'ackBoardAlert', alert});
@@ -228,8 +218,6 @@ export class SwarmHost {
     if (!entry) return decision;
     if (decision?.kind !== 'enter') return decision;
     const messages = [];
-    const notice = await this.emptyBoardNotice(entry, payload);
-    if (notice) messages.push(notice);
     const activity = this.unreadActivity(entry);
     if (activity) {
       try {
@@ -250,37 +238,6 @@ export class SwarmHost {
     }
     if (messages.length === 0) return decision;
     return { ...decision, messages: [...messages, ...(decision.messages ?? [])] };
-  }
-
-  // The empty-board hint is for a lead that has never used Swarm: once any
-  // teammate has been added (even one later killed by `finish`), the lead has
-  // already seen how the board works. The notice is recorded on the board
-  // before it is returned, so a reload or restart cannot repeat it.
-  async emptyBoardNotice(entry, payload) {
-    const { board } = entry;
-    if (!entry.isRoot || board.enabled === false) return null;
-    if (board.notices?.emptyBoardNudged) return null;
-    const everHadTeammate = Object.values(board.members ?? {}).some(
-      (member) => member && member.role !== 'coordinator',
-    );
-    if (everHadTeammate) return null;
-    try {
-      const message = await this.makeMessage(
-        EMPTY_BOARD_NOTICE,
-        'Swarm is on but the board has no members',
-      );
-      if (payload?.signal?.aborted || this.disposed) return null;
-      const out = await this.state.act(board.rootId, board.rootId, {
-        type: 'recordNotice',
-        key: 'emptyBoardNudged',
-      });
-      if (out.result?.ok === false) return null;
-      if (payload?.signal?.aborted || this.disposed) return null;
-      return message;
-    } catch (error) {
-      this.log('warn', 'pre-step empty-board notice failed', error);
-      return null;
-    }
   }
 
   async turnStopping(payload) {
@@ -668,6 +625,46 @@ export class SwarmHost {
     }
   }
 
+  async startTask(agent, task, signal) {
+    if (!agent || typeof agent.runMaintenance !== 'function' || typeof agent.followup !== 'function') {
+      throw failure('UNAVAILABLE', 'the root agent cannot admit a waking task turn');
+    }
+    if (this.startingTasks.has(agent.id) || this.drains.has(agent.id) || agent.status === 'running') {
+      throw failure('BUSY', 'the root session is busy; wait until idle and retry /swarm');
+    }
+    this.startingTasks.add(agent.id);
+    try {
+      await agent.runMaintenance(async maintenanceSignal => {
+        const admission = AbortSignal.any([this.lifecycle.signal, maintenanceSignal, ...(signal ? [signal] : [])]);
+        const check = () => {
+          admission.throwIfAborted();
+          if (agent.inbox?.hasPending) throw failure('BUSY', 'the root already has queued input; wait until idle and retry /swarm');
+        };
+        check();
+        const message = deepFreeze({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: task }], source: { kind: 'user' } });
+        await this.state.startTask(agent, task, message.id);
+        try {
+          // While storage was writing, another human input could have arrived.
+          check();
+          // followup splices next-turn synchronously and latches wakeup behind
+          // this maintenance job. CommandResult alone would only go to the UI.
+          agent.followup(message);
+        } catch (error) {
+          agent.inbox?.remove?.(message.id);
+          await this.endTask(agent.id, 'failed', message.id);
+          throw error;
+        }
+      });
+    } finally {
+      this.startingTasks.delete(agent.id);
+    }
+  }
+
+  async endTask(rootId, status, messageId) {
+    const { result } = await this.state.act(rootId, rootId, { type: 'endTask', status, messageId });
+    if (!result.ok) throw failure(result.code, result.message);
+  }
+
   /** Register a newly loaded root so pending wakes can be resumed once. */
   async activateRoot(rootAgent) {
     if (!rootAgent || this.activated.has(rootAgent.id)) return;
@@ -728,7 +725,7 @@ export class SwarmHost {
     if (!entry.isRoot) {
       throw failure('FORBIDDEN', `only the swarm root can use this; you are member "${entry.self?.name ?? '?'}"`);
     }
-    if (entry.board.enabled === false) throw failure('CLOSED', 'swarm is off for this session');
+    if (entry.board.runStatus == null && entry.board.enabled === false) throw failure('CLOSED', 'swarm is off for this session');
     return entry;
   }
 
@@ -737,89 +734,22 @@ export class SwarmHost {
     if (!entry || !entry.self) throw failure('NOT_MEMBER', 'you are not a member of this swarm');
     if (entry.self.status === 'killed') throw failure('CLOSED', 'this member has been killed');
     if (entry.self.status === 'paused') throw failure('PAUSED', 'this member is paused');
-    if (entry.isRoot && entry.board.enabled === false) throw failure('CLOSED', 'swarm is off for this session');
+    if (entry.isRoot && entry.board.runStatus == null && entry.board.enabled === false) throw failure('CLOSED', 'swarm is off for this session');
     return entry;
   }
 
   canUseSwarmTool(agent) {
     const entry = this.state.resolve(agent);
-    return Boolean(entry?.isRoot && entry.board?.enabled !== false && entry.self?.status !== 'killed');
+    return Boolean(entry?.isRoot && rootParticipates(entry.board) && entry.self?.status !== 'killed');
   }
 
   canUseSocialTool(agent) {
     const entry = this.state.resolve(agent);
     if (!entry?.self || entry.self.status === 'killed') return false;
     if (entry.isRoot) {
-      if (entry.board.enabled === false) return false;
-      return hasTeammate(entry.board);
+      return rootParticipates(entry.board) && hasTeammate(entry.board);
     }
     return true;
-  }
-
-  /** Read the session-level switch without creating or waking anything. */
-  mode(sessionId) {
-    if (typeof sessionId !== 'string' || !sessionId) {
-      return { root: false, exists: false, enabled: false, title: null };
-    }
-    const board = this.state.board(sessionId);
-    if (board?.rootId === sessionId) {
-      return {
-        root: true,
-        exists: true,
-        enabled: board.enabled !== false,
-        title: board.title ?? null,
-      };
-    }
-    const agent = this.ctx.agents?.get?.(sessionId) ?? null;
-    if (!agent) return { root: false, exists: false, enabled: false, title: null };
-    const known = this.state.resolve(agent);
-    if (known && !known.isRoot) return { root: false, exists: false, enabled: false, title: null };
-    let root = null;
-    try {
-      root = this.ctx.subagents?.rootOf?.(agent) ?? null;
-    } catch {
-      root = null;
-    }
-    if (root && root !== agent) return { root: false, exists: false, enabled: false, title: null };
-    return { root: true, exists: false, enabled: false, title: null };
-  }
-
-  /**
-   * Turn the root's Swarm context on or off. Turning it on creates the board
-   * when needed; turning it off keeps the durable board and its members.
-   */
-  async setEnabled(rootId, enabled) {
-    if (typeof rootId !== 'string' || !rootId) {
-      throw failure('INVALID_SESSION', 'a live root session is required');
-    }
-    if (typeof enabled !== 'boolean') throw failure('INVALID_ARGUMENT', 'enabled must be a boolean');
-    const rootAgent = this.state.rootAgent(rootId);
-    if (!rootAgent) throw failure('NOT_FOUND', 'root session is not live');
-    let root = null;
-    try {
-      root = this.ctx.subagents?.rootOf?.(rootAgent) ?? null;
-    } catch {
-      root = null;
-    }
-    if (root && root !== rootAgent) throw failure('FORBIDDEN', 'only the root session can manage Swarm mode');
-    const known = this.state.resolve(rootAgent);
-    if (known && !known.isRoot) throw failure('FORBIDDEN', 'only the root session can manage Swarm mode');
-    let board = this.state.board(rootId);
-    let created = false;
-    if (!board) {
-      if (!enabled) return { created: false, enabled: false, title: null };
-      board = await this.state.create(rootAgent);
-      created = true;
-    } else {
-      const out = await this.state.act(rootId, rootId, { type: 'setEnabled', enabled });
-      if (!out.result?.ok) throw failure(out.result.code, out.result.message);
-      board = out.state;
-    }
-    if (enabled) {
-      await this.activateRoot(rootAgent);
-      if (!created) await this.deliverPending(rootId);
-    }
-    return { created, enabled: board.enabled !== false, title: board.title ?? null };
   }
 
   // -------------------------------------------------------------------------
@@ -995,6 +925,12 @@ export class SwarmHost {
       const message = record.error instanceof Error ? record.error.message : String(record.error);
       failed.push(`${sessionId}: dispose unconfirmed: ${message}`);
     }
+    if (!failed.length && board?.runStatus === 'running') {
+      const { messageId } = board.runs.at(-1);
+      // A still-pending kickoff must not later execute as an ordinary solo task.
+      this.state.rootAgent(rootId)?.inbox?.remove(messageId);
+      await this.endTask(rootId, 'finished', messageId);
+    }
     return { killed, failed, cancelled: guards.length };
   }
 
@@ -1005,6 +941,7 @@ export class SwarmHost {
    * a later add succeeds. Concurrent calls share one drain.
    */
   async finish(rootId) {
+    if (this.startingTasks.has(rootId)) throw failure('BUSY', 'task admission is in progress; retry finish');
     const running = this.drains.get(rootId);
     if (running) return running.promise;
     if (!this.state.board(rootId)) throw failure('NOT_MEMBER', 'no swarm board');
@@ -1638,7 +1575,7 @@ export class SwarmHost {
       if (seen.has(key)) continue;
       seen.add(key);
       // Off means the root gets no doorbells; member wakes keep flowing.
-      if (wake.sessionId === rootId && board.enabled === false) continue;
+      if (wake.sessionId === rootId && !rootParticipates(this.state.board(rootId))) continue;
       const member = this.state.member(rootId, wake.sessionId);
       if (!member || member.status === 'killed' || member.status === 'paused') continue;
       if (wake.seq <= member.lastReadSeq) {
@@ -1656,6 +1593,7 @@ export class SwarmHost {
       try {
         if (wake.sessionId === rootId) {
           const message = await this.wakeMessageFor({ rootId, board, self: member, isRoot: true }, wake);
+          if (!rootParticipates(this.state.board(rootId))) continue;
           rootAgent.steer(message);
         } else {
           const text = this.wakeText({ board, member, wake });
@@ -1679,7 +1617,7 @@ export class SwarmHost {
     if (this.disposed || !entry?.board || !entry.self) return null;
     const member = entry.self;
     if (member.status === 'killed' || member.status === 'paused') return null;
-    if (entry.isRoot && entry.board.enabled === false) return null;
+    if (entry.isRoot && !rootParticipates(entry.board)) return null;
     const api = this.state.api;
     if (typeof api?.visiblePosts !== 'function') return null;
     const posts = api.visiblePosts(entry.board, member.sessionId, {
@@ -1745,10 +1683,11 @@ export class SwarmHost {
     // Every root-facing notice goes through here: a switched-off board must not
     // inject reminders, quota notices or member-stop messages into the model.
     const board = this.state.board(rootId);
-    if (!board || board.enabled === false) return false;
+    if (!rootParticipates(board)) return false;
     const root = this.state.rootAgent(rootId);
     if (!root) return false;
     const message = await this.makeMessage(text, summary);
+    if (!rootParticipates(this.state.board(rootId))) return false;
     root.steer(message);
     return true;
   }

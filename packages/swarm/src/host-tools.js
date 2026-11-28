@@ -1,4 +1,5 @@
 import { READ_RENDER_LIMIT } from './board.js';
+import { rootParticipates } from './coordinator.js';
 import { asHostError, byteLength, contractReceipt, failure, isPlainObject, truncateText } from './host-format.js';
 
 import { changeDelivery, listDeliveries } from './host-deliveries.js';
@@ -84,7 +85,8 @@ function memberLine(member) {
 
 export function formatStatus(view) {
   const lines = [`Swarm "${view.title}" — seq ${view.seq}`];
-  if (view.plan?.goal) lines.push(`Goal: ${view.plan.goal}`);
+  if (view.currentTask) lines.push(`Running task: ${view.currentTask}`);
+  else if (view.plan?.goal) lines.push(`Goal: ${view.plan.goal}`);
   lines.push(`Members: ${view.counts.members} (${view.counts.active} active worker${view.counts.active === 1 ? '' : 's'})`);
   for (const member of view.members) lines.push(memberLine(member));
   const last = view.messages.at(-1);
@@ -101,7 +103,7 @@ export function registerSwarmTools(host) {
     {
       name: 'swarm',
       description:
-        'Swarm coordinator control. Only the root/lead session may use it. Actions: status, add (native teammate; optional routed model and isolated checkout), merge (explicit delivery), kill, pause, resume, title, goal, post, reconcile, channel-create, channel-list, channel-archive, channel-subscribe, channel-unsubscribe. Members use post_message/read_board/swarm_wait instead.',
+        'Swarm coordinator control. For an explicit task, delegate technical work to named workers first: separate ownership, dispatch scoped briefs with acceptance criteria, and arrange independent review. Actions: status, add (native teammate; optional routed model and isolated checkout), merge (explicit delivery), kill, finish (stop the run, retain history), pause, resume, title, goal, plan, post, reconcile, channel-create, channel-list, channel-archive, channel-subscribe, channel-unsubscribe. Members use post_message/read_board/swarm_wait instead.',
       parameters: schema(
         {
           action: {
@@ -111,6 +113,7 @@ export function registerSwarmTools(host) {
               'add',
               'merge',
               'kill',
+              'finish',
               'pause',
               'resume',
               'title',
@@ -158,8 +161,15 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureRoot(exec.agent);
           await host.activateRoot(exec.agent);
+          // A previously resolved tool set can outlive finish. From this check
+          // to addMember's admission guard there is no intervening await.
+          if (!host.canUseSwarmTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
           const rootId = entry.rootId;
           switch (args.action) {
+            case 'finish': {
+              const outcome = await host.finish(rootId);
+              return { ok: !outcome.failed.length, ...outcome };
+            }
             case 'status': {
               const view = host.view(rootId, { messageLimit: 8, textLimit: 240 });
               return { ok: true, view, summary: formatStatus(view) };
@@ -278,6 +288,7 @@ export function registerSwarmTools(host) {
     async execute(args, exec) {
       try {
         const entry = host.ensureMember(exec.agent);
+        if (entry.isRoot && !rootParticipates(entry.board)) throw failure('CLOSED', 'no active swarm for this tool');
         if (args.action === 'list') return listDeliveries(entry, args);
         return await changeDelivery(host, entry, args.action, args);
       } catch (error) { return toolError(error); }
@@ -285,7 +296,7 @@ export function registerSwarmTools(host) {
   }, ({agent}) => {
     const e = host.state.resolve(agent);
     return Boolean(e?.self && !['paused','killed'].includes(e.status)
-      && (e.isRoot ? e.board.enabled !== false && Object.keys(e.board.members).length > 1 : e.board.deliveries?.some(d => d.owner === agent.id)));
+      && (e.isRoot ? host.canUseSocialTool(agent) : e.board.deliveries?.some(d => d.owner === agent.id)));
   });
 
   register(
@@ -306,6 +317,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
+          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
           const result = await host.post(entry.rootId, exec.agent.id, args.text, args.channel);
           if (!result.ok) throw failure(result.code, result.message);
           return { ok: true, seq: result.seq, message: result.message };
@@ -335,6 +347,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
+          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
           const preview = args.peek !== true;
           if (preview && exec.token == null) {
             throw failure('MISSING_DELIVERY_TOKEN', 'Cannot confirm this read without a tool execution token.');
@@ -378,6 +391,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
+          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
           const result = await host.wait(entry.rootId, exec.agent.id, args);
           if (result.ok && result.waiting) {
             exec.concludeTurn?.();
