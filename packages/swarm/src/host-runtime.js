@@ -33,6 +33,12 @@ const SWITCH_TIMEOUT_MS = 5_000;
 // member running under an unconfirmed route.
 const SWITCH_CONTINUATION_TIMEOUT_MS = 60_000;
 
+// A checkpoint can replay an already accepted or canceled kickoff. Legacy
+// runs have no receipt; do not guess whether their pending input is stale.
+function retiredKickoffs(board) {
+  return board?.runs?.filter(run => run.awaitingKickoff === false || (run.awaitingKickoff && run.status)) ?? [];
+}
+
 function nowMs() {
   return Date.now();
 }
@@ -101,6 +107,7 @@ export class SwarmHost {
     this.inflightAdds = new Map();
     this.drains = new Map();
     this.startingTasks = new Set();
+    this.otherTurnClaims = new WeakMap();
     // Disposals that could not be confirmed, scoped by root. finish retries
     // these on later calls instead of forgetting a possibly live child.
     this.unconfirmedDisposals = new Map();
@@ -139,9 +146,20 @@ export class SwarmHost {
 
   async start() {
     await this.state.load();
+    // Before exposing commands, tools or the status API, retire reservations
+    // inherited by this host. Neither a splice nor an old roster proves takeover.
+    for (const rootId of this.state.roots()) {
+      const board = this.state.board(rootId);
+      const run = board.runs?.at(-1);
+      if (run?.awaitingKickoff && !run.status) await this.failKickoff(rootId, run.messageId);
+      this.removeRetiredKickoffs(this.state.rootAgent(rootId));
+    }
     const off = this.ctx.systemPrompt.section({
       name: 'swarm.coordinator', order: 600, interpolate: false,
-      text: ({agent}) => !this.disposed && agent && this.state.board(agent.id)?.runStatus === 'running' ? COORDINATOR_POLICY : '',
+      text: ({ agent }) => {
+        const board = agent && this.state.board(agent.id);
+        return !this.disposed && board?.runStatus === 'running' && this.taskRoleAvailable(agent, board) ? COORDINATOR_POLICY : '';
+      },
     });
     if (typeof off === 'function') this.off.push(off);
     this.installEvents();
@@ -203,6 +221,22 @@ export class SwarmHost {
       if (typeof off === 'function') this.off.push(off);
       else if (off && typeof off.dispose === 'function') this.off.push(() => off.dispose());
     };
+    // Cold sessions may restore their pending splice only after host startup.
+    on('agent/created', ({ agent }) => this.removeRetiredKickoffs(agent));
+    // The loop emits each claimed message synchronously *before* resolving tools
+    // and system sections. A next-turn kickoff is the last claim in that batch.
+    on('agent/inbox/claimed', ({ agent, message }) => {
+      const run = this.state.board(agent.id)?.runs?.at(-1);
+      if (!run?.awaitingKickoff || run.status) return;
+      if (message.id === run.messageId) this.otherTurnClaims.delete(agent);
+      else this.otherTurnClaims.set(agent, run.messageId);
+    });
+    on('agent/inbox/discarded', ({ agent, message }) => {
+      const run = this.state.board(agent.id)?.runs?.at(-1);
+      if (!this.disposed && !this.drains.has(agent.id) && run?.awaitingKickoff && !run.status && run.messageId === message.id) {
+        return this.failKickoff(agent.id, run.messageId);
+      }
+    });
     on('agent/pre-step', (payload, next) => this.preStep(payload, next));
     on('agent/turn-stopping', (payload) => this.turnStopping(payload));
     on('agent/request-error', (payload, next) => this.requestError(payload, next));
@@ -210,13 +244,44 @@ export class SwarmHost {
     on('tools/result', (exec, result) => this.observeToolResult(exec, result));
   }
 
+  removeRetiredKickoffs(agent) {
+    if (!agent?.inbox?.remove) return;
+    for (const run of retiredKickoffs(this.state.board(agent.id))) agent.inbox.remove(run.messageId);
+  }
+
+  async failKickoff(rootId, messageId) {
+    await this.endTask(rootId, 'failed', messageId);
+    this.log('warn', `task kickoff was not confirmed for ${rootId}; retry /swarm <task>`);
+  }
+
   async preStep(payload, next) {
-    const decision = await next();
+    let decision = await next();
     const agent = payload?.agent;
-    if (!agent || this.disposed || payload?.signal?.aborted) return decision;
+    if (!agent || this.disposed) return decision;
     const entry = this.state.resolve(agent);
     if (!entry) return decision;
-    if (decision?.kind !== 'enter') return decision;
+    if (entry.isRoot) {
+      let accepted;
+      const run = entry.board.runs?.at(-1);
+      if (run?.awaitingKickoff && !run.status) {
+        const hasKickoff = messages => messages?.some(m => m.id === run.messageId);
+        if (!payload.signal?.aborted && entry.board.runStatus === 'running' && hasKickoff(payload.messages) && decision?.kind === 'enter' && hasKickoff(decision.messages)) {
+          await this.taskAction(agent.id, { type: 'confirmTask', messageId: run.messageId });
+          accepted = run.messageId;
+        } else {
+          await this.failKickoff(agent.id, run.messageId);
+          agent.inbox?.remove?.(run.messageId);
+        }
+      }
+      if (decision?.kind === 'enter' && decision.messages?.length) {
+        const retired = retiredKickoffs(this.state.board(agent.id));
+        if (retired.length) {
+          const messages = decision.messages.filter(m => m.id === accepted || !retired.some(run => run.messageId === m.id));
+          decision = { ...decision, messages };
+        }
+      }
+    }
+    if (payload.signal?.aborted || decision?.kind !== 'enter') return decision;
     const messages = [];
     const activity = this.unreadActivity(entry);
     if (activity) {
@@ -226,7 +291,7 @@ export class SwarmHost {
           `Swarm has ${activity.fresh.length} unread post(s)`,
         );
         // A user cancel must win over a queued reminder.
-        if (payload?.signal?.aborted || this.disposed) return decision;
+        if (payload?.signal?.aborted || !this.canDeliverReminder(agent, entry.board)) return decision;
         this.markReminded(agent.id, activity.latest.seq);
         void this.ackUnread(entry, activity.latest.seq).catch((error) =>
           this.log('warn', 'pre-step wake ack failed', error),
@@ -254,8 +319,7 @@ export class SwarmHost {
         this.reminderText(entry, activity),
         `Swarm mention from seq ${activity.latest.seq}`,
       );
-      if (payload?.signal?.aborted || this.disposed) return;
-      if (entry.self?.status === 'killed' || entry.self?.status === 'paused') return;
+      if (payload?.signal?.aborted || !this.canDeliverReminder(agent, entry.board)) return;
       // nextStep, not nextTurn: the park guard keeps the current turn alive.
       agent.steer(message);
       this.markReminded(agent.id, activity.latest.seq);
@@ -649,9 +713,16 @@ export class SwarmHost {
           // followup splices next-turn synchronously and latches wakeup behind
           // this maintenance job. CommandResult alone would only go to the UI.
           agent.followup(message);
+          // Queue acknowledgement is live, not a session durability receipt.
+          // Publish the role/tools before maintenance lets the first turn claim.
+          await this.taskAction(agent.id, { type: 'queueTask', messageId: message.id });
+          admission.throwIfAborted();
         } catch (error) {
-          agent.inbox?.remove?.(message.id);
-          await this.endTask(agent.id, 'failed', message.id);
+          try {
+            if (this.state.board(agent.id)?.runs?.at(-1)?.status !== 'failed') {
+              await this.endTask(agent.id, 'failed', message.id);
+            }
+          } finally { agent.inbox?.remove?.(message.id); }
           throw error;
         }
       });
@@ -660,9 +731,13 @@ export class SwarmHost {
     }
   }
 
-  async endTask(rootId, status, messageId) {
-    const { result } = await this.state.act(rootId, rootId, { type: 'endTask', status, messageId });
+  async taskAction(rootId, action) {
+    const { result } = await this.state.act(rootId, rootId, action);
     if (!result.ok) throw failure(result.code, result.message);
+  }
+
+  endTask(rootId, status, messageId) {
+    return this.taskAction(rootId, { type: 'endTask', status, messageId });
   }
 
   /** Register a newly loaded root so pending wakes can be resumed once. */
@@ -738,16 +813,21 @@ export class SwarmHost {
     return entry;
   }
 
+  taskRoleAvailable(agent, board) {
+    const excluded = this.otherTurnClaims.get(agent);
+    return !excluded || excluded !== board.runs?.at(-1)?.messageId;
+  }
+
   canUseSwarmTool(agent) {
     const entry = this.state.resolve(agent);
-    return Boolean(entry?.isRoot && rootParticipates(entry.board) && entry.self?.status !== 'killed');
+    return Boolean(entry?.isRoot && rootParticipates(entry.board) && this.taskRoleAvailable(agent, entry.board) && entry.self?.status !== 'killed');
   }
 
   canUseSocialTool(agent) {
     const entry = this.state.resolve(agent);
     if (!entry?.self || entry.self.status === 'killed') return false;
     if (entry.isRoot) {
-      return rootParticipates(entry.board) && hasTeammate(entry.board);
+      return rootParticipates(entry.board) && this.taskRoleAvailable(agent, entry.board) && hasTeammate(entry.board);
     }
     return true;
   }
@@ -1593,7 +1673,7 @@ export class SwarmHost {
       try {
         if (wake.sessionId === rootId) {
           const message = await this.wakeMessageFor({ rootId, board, self: member, isRoot: true }, wake);
-          if (!rootParticipates(this.state.board(rootId))) continue;
+          if (!this.canDeliverReminder(rootAgent, board)) continue;
           rootAgent.steer(message);
         } else {
           const text = this.wakeText({ board, member, wake });
@@ -1606,6 +1686,14 @@ export class SwarmHost {
         await this.ack(rootId, wake.sessionId, wake.seq, false, error).catch(() => {});
       }
     }
+  }
+
+  canDeliverReminder(agent, previousBoard) {
+    const current = this.state.resolve(agent);
+    return !this.disposed && this.ctx.agents.get(agent.id) === agent && current?.self &&
+      current.rootId === previousBoard.rootId && !['killed', 'paused'].includes(current.self.status) &&
+      (!current.isRoot || rootParticipates(current.board)) &&
+      current.board.runs?.at(-1)?.messageId === previousBoard.runs?.at(-1)?.messageId;
   }
 
   /**
@@ -1687,7 +1775,7 @@ export class SwarmHost {
     const root = this.state.rootAgent(rootId);
     if (!root) return false;
     const message = await this.makeMessage(text, summary);
-    if (!rootParticipates(this.state.board(rootId))) return false;
+    if (!this.canDeliverReminder(root, board)) return false;
     root.steer(message);
     return true;
   }

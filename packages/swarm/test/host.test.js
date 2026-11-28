@@ -174,7 +174,8 @@ test('one explicit root task is persisted verbatim before its waking user turn',
   };
   const result = await rt.run(` ${task}`);
   assert.equal(result.kind, 'success', result.text);
-  assert.equal(atEnqueue.runStatus, 'running');
+  assert.equal(atEnqueue.runStatus, 'starting');
+  assert.equal(rt.host.view('root').runStatus, 'running');
   assert.equal(atEnqueue.runs.at(-1).task, task);
   assert.equal(rt.root.followups.length, 1);
   const [message] = rt.root.followups;
@@ -182,6 +183,114 @@ test('one explicit root task is persisted verbatim before its waking user turn',
   assert.deepEqual(message.content, [{ type: 'text', text: task }]);
   assert.equal(message.source.kind, 'user');
   assert.ok(Object.isFrozen(message));
+});
+
+const enterStep = (rt, messages) => rt.host.preStep({ agent: rt.root, messages }, async () => ({ kind: 'enter', messages }));
+
+async function reopen(t, board, pending = []) {
+  const rt = makeRuntime();
+  rt.store.map.set(boardKey('root'), clone(board));
+  rt.root.inbox = { get hasPending() { return !!pending.length; }, remove(id) {
+    const i = pending.findIndex(m => m.id === id);
+    if (i !== -1) pending.splice(i, 1);
+    return i !== -1;
+  } };
+  await rt.host.start();
+  t.after(() => rt.host.close());
+  return rt;
+}
+
+test('restart before followup or kickoff receipt fails only the interrupted run, never resends', async t => {
+  const rt = await commandHarness(t);
+  let beforeFollowup;
+  rt.root.followup = message => {
+    beforeFollowup = rt.store.get(boardKey('root'));
+    rt.root.followups.push(message);
+  };
+  assert.equal((await rt.run('same text')).kind, 'success');
+  const [kickoff] = rt.root.followups;
+  const ordinary = { ...kickoff, id: 'human-input' };
+  for (const [snapshot, pending] of [[beforeFollowup, []], [rt.store.get(boardKey('root')), [kickoff, ordinary]]]) {
+    const restored = await reopen(t, snapshot, pending);
+    assert.equal(restored.state.board('root').runStatus, 'failed');
+    assert.ok(!pending.some(m => m.id === kickoff.id));
+    if (snapshot !== beforeFollowup) assert.deepEqual(pending, [ordinary]);
+    assert.deepEqual(restored.root.followups, []);
+    // A persisted splice can reappear after a cold root is hydrated. Even
+    // a previously claimed kickoff must not reach the model as plain chat.
+    assert.deepEqual((await enterStep(restored, [ordinary, kickoff])).messages, [ordinary]);
+    pending.length = 0; // human's own turn was claimed
+    await restored.host.startTask(restored.root, 'retry explicitly');
+    assert.equal(restored.root.followups.length, 1);
+  }
+});
+
+test('only the accepted kickoff survives restart as running (including older running boards)', async t => {
+  const rt = await commandHarness(t);
+  assert.equal((await rt.run('team task')).kind, 'success');
+  const [kickoff] = rt.root.followups;
+  const alice = await addAlice(rt);
+  const ordinary = { ...kickoff, id: 'not-kickoff' };
+  await rt.host.preStep({ agent: rt.root, messages: [kickoff] }, async () => ({ kind: 'reject' }));
+  await enterStep(rt, [ordinary]);
+  assert.notEqual(rt.host.view('root').runStatus, 'running', 'ordinary input cannot inherit a missing kickoff');
+  assert.deepEqual((await enterStep(rt, [kickoff])).messages, [], 'retired task cannot execute later');
+  assert.equal((await rt.run('accepted retry')).kind, 'success');
+  assert.deepEqual((await enterStep(rt, [rt.root.followups.at(-1)])).messages, [rt.root.followups.at(-1)]);
+  const confirmed = rt.store.get(boardKey('root'));
+  assert.equal(confirmed.runStatus, 'running');
+  for (const snapshot of [confirmed, { ...confirmed, runs: [{ task: 'pre-upgrade', messageId: 'older' }] }]) {
+    const restored = await reopen(t, snapshot);
+    assert.equal(restored.host.view('root').runStatus, 'running');
+    assert.equal(restored.state.member('root', alice.sessionId).status, 'active');
+    // The inbox checkpoint can precede the board's confirmation write: a
+    // previously accepted kickoff must not run twice on journal replay.
+    if (snapshot === confirmed) {
+      const replay = await enterStep(restored, [ordinary, rt.root.followups.at(-1)]);
+      assert.deepEqual(replay.messages, [ordinary]);
+    }
+    assert.deepEqual(restored.root.followups, []);
+    await assert.rejects(restored.host.startTask(restored.root, 'duplicate'), /running/);
+  }
+});
+
+test('a canceled kickoff cannot lend its coordinator role to an unrelated claim', async t => {
+  const rt = await commandHarness(t);
+  await rt.host.startTask(rt.root, 'same task text');
+  const [kickoff] = rt.root.followups;
+  const ordinary = { ...kickoff, id: 'human' };
+  const claim = rt.events.find(e => e.name === 'agent/inbox/claimed').handler;
+  // rc.5 emits claimed synchronously, before it resolves tools and assembles the prompt.
+  claim({ agent: rt.root, message: ordinary, turn: 1 });
+  assert.equal(rt.host.canUseSwarmTool(rt.root), false);
+  assert.equal(rt.sections[0].text({agent: rt.root}), '');
+  assert.deepEqual((await enterStep(rt, [ordinary])).messages, [ordinary]);
+  assert.equal(rt.state.board('root').runStatus, 'failed');
+});
+
+test('discarding or aborting an unconfirmed kickoff leaves the live root retryable', async t => {
+  const rt = await commandHarness(t);
+  const discarded = rt.events.find(e => e.name === 'agent/inbox/discarded').handler;
+  await rt.host.startTask(rt.root, 'cancel before claim');
+  await discarded({ agent: rt.root, message: rt.root.followups.at(-1) });
+  assert.equal(rt.state.board('root').runStatus, 'failed');
+  await rt.host.startTask(rt.root, 'cancel after claim');
+  const messages = [rt.root.followups.at(-1)];
+  await rt.host.preStep({ agent: rt.root, messages, signal: AbortSignal.abort() }, async () => ({kind:'enter', messages}));
+  assert.equal(rt.state.board('root').runStatus, 'failed');
+});
+
+test('first step can take over before the launching command unwinds maintenance', async t => {
+  const rt = await commandHarness(t);
+  rt.root.runMaintenance = async job => {
+    await job(new AbortController().signal);
+    assert.equal(rt.host.canUseSwarmTool(rt.root), true);
+    assert.match(rt.sections[0].text({agent: rt.root}), /coordinator/);
+    await enterStep(rt, rt.root.followups);
+  };
+  assert.equal((await rt.run('immediate wake')).kind, 'success');
+  const restored = await reopen(t, rt.store.get(boardKey('root')));
+  assert.equal(restored.state.board('root').runStatus, 'running');
 });
 
 test('busy or queued roots and non-roots cannot capture a different turn', async t => {
@@ -544,6 +653,31 @@ test('pre-step and turn-stopping derive reminders from a real post to a working 
     async () => ({ kind: 'enter', messages: [] }),
   );
   assert.equal(canceled.messages.length, 0, 'a canceled step is not blocked by a reminder');
+});
+
+test('reminders prepared by a previous run cannot cross finish and relaunch', async t => {
+  const rt = await commandHarness(t);
+  await rt.host.startTask(rt.root, 'first task');
+  await enterStep(rt, rt.root.followups);
+  const alice = await addAlice(rt);
+  await rt.host.post('root', alice.sessionId, 'please check @lead');
+  const started = deferred(), release = deferred();
+  let count = 0;
+  rt.host.makeMessage = async (...args) => {
+    if (++count === 2) started.resolve();
+    await release.promise;
+    return makeMessage(...args);
+  };
+  const preStep = enterStep(rt, []);
+  const stopping = rt.host.turnStopping({ agent: rt.root });
+  await started.promise;
+  await rt.host.finish('root');
+  await rt.host.startTask(rt.root, 'second task');
+  const before = rt.root.steers.length;
+  release.resolve();
+  assert.deepEqual((await preStep).messages, []);
+  await stopping;
+  assert.equal(rt.root.steers.length, before);
 });
 
 test('only a requested running root receives persistent coordination policy', async t => {
