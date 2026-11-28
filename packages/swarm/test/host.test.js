@@ -50,6 +50,11 @@ function fakeAgent(id, extra = {}) {
     followup(message) {
       followups.push(message);
     },
+    runMaintenance(job) {
+      if (this.status === 'running' || this.maintenance) throw new Error('agent already has active work');
+      this.maintenance = true;
+      return job(new AbortController().signal).finally(() => { this.maintenance = false; });
+    },
     ...extra,
   };
 }
@@ -69,11 +74,13 @@ function makeRuntime(options = {}) {
   const tools = [];
   const commands = [];
   const events = [];
+  const sections = [];
   const sends = [];
   const spawns = [];
   const disposals = [];
 
   const ctx = {
+    systemPrompt: { section(section) { sections.push(section); } },
     agents: {
       get: (id) => agents.get(id) ?? null,
       list: () => [...agents.values()],
@@ -145,8 +152,67 @@ function makeRuntime(options = {}) {
     makeMessage,
   });
 
-  return { ctx, store, state, host, root, agents, tools, commands, events, sends, spawns, disposals };
+  return { ctx, store, state, host, root, agents, tools, commands, events, sends, spawns, disposals, sections };
 }
+
+async function commandHarness(t) {
+  const rt = makeRuntime();
+  await rt.host.start();
+  t.after(() => rt.host.close());
+  registerSwarmCommands(rt.host);
+  const run = (rawInput, agent = rt.root, signal) => rt.commands[0].handler({ agent, rawInput, signal });
+  return { ...rt, run };
+}
+
+test('one explicit root task is persisted verbatim before its waking user turn', async t => {
+  const rt = await commandHarness(t);
+  const task = '检查 "quoted"  和 C:\\tmp\\src\n/swarm finish\n' + 'repeat '.repeat(100).trimEnd();
+  let atEnqueue;
+  rt.root.followup = message => {
+    atEnqueue = rt.store.get(boardKey('root'));
+    rt.root.followups.push(message);
+  };
+  const result = await rt.run(` ${task}`);
+  assert.equal(result.kind, 'success', result.text);
+  assert.equal(atEnqueue.runStatus, 'running');
+  assert.equal(atEnqueue.runs.at(-1).task, task);
+  assert.equal(rt.root.followups.length, 1);
+  const [message] = rt.root.followups;
+  assert.equal(message.role, 'user');
+  assert.deepEqual(message.content, [{ type: 'text', text: task }]);
+  assert.equal(message.source.kind, 'user');
+  assert.ok(Object.isFrozen(message));
+});
+
+test('busy or queued roots and non-roots cannot capture a different turn', async t => {
+  const rt = await commandHarness(t);
+  rt.root.status = 'running';
+  assert.equal((await rt.run('do not interrupt')).kind, 'error');
+  rt.root.status = 'idle';
+  rt.root.inbox = { hasPending: true };
+  assert.equal((await rt.run('do not jump the queue')).kind, 'error');
+  const child = fakeAgent('child');
+  rt.agents.set(child.id, child);
+  assert.equal((await rt.run('do not promote me', child)).kind, 'error');
+  assert.deepEqual(rt.state.roots(), []);
+  assert.deepEqual(rt.root.followups, []);
+});
+
+test('queue failure is not a running task; a literal management verb can be retried', async t => {
+  const rt = await commandHarness(t);
+  const original = rt.root.followup;
+  rt.root.followup = () => { throw Error('queue unavailable'); };
+  assert.match((await rt.run('审查模块')).text, /queue unavailable/);
+  assert.equal(rt.store.get(boardKey('root')).runStatus, 'failed');
+  rt.root.followup = original;
+  const task = 'finish "today"\nadd these features';
+  const result = await rt.run(`-- ${task}`);
+  assert.equal(result.kind, 'success', result.text);
+  assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['审查模块', task]);
+  assert.equal(rt.root.followups[0].content[0].text, task);
+  assert.equal((await rt.run('cannot replace this run')).kind, 'error');
+  assert.equal(rt.root.followups.length, 1);
+});
 
 async function setup(options = {}) {
   const rt = makeRuntime(options);
@@ -286,10 +352,10 @@ test('wallet monitoring is root opt-in, deduplicated per crossing, and ignores u
   let deliverable = false;
   rt.host.steerRoot = async (_root, message) => { if (!deliverable) return false; alerts.push(message); return true; };
   await rt.host.walletAlerts.poll();
-  assert.equal((await command('swarm quota', rt.agents.get(sessionId))).kind, 'error');
-  assert.equal((await command('swarm quota watch CNY -1')).kind, 'error');
+  assert.equal((await command('quota', rt.agents.get(sessionId))).kind, 'error');
+  assert.equal((await command('quota watch CNY -1')).kind, 'error');
   assert.equal(reads, 0);
-  assert.equal((await command('swarm quota watch CNY 5')).kind, 'success');
+  assert.equal((await command('quota watch CNY 5')).kind, 'success');
   await rt.host.walletAlerts.poll(); // disconnected after the account snapshot
   deliverable = true;
   await rt.host.walletAlerts.poll(); await rt.host.walletAlerts.poll();
@@ -299,7 +365,7 @@ test('wallet monitoring is root opt-in, deduplicated per crossing, and ignores u
   assert.equal(alerts.length, 1);
   amount = '1'; await rt.host.walletAlerts.poll();
   assert.equal(alerts.length, 2);
-  await command('swarm quota off');
+  await command('quota off');
   const before = reads; await rt.host.walletAlerts.poll(); assert.equal(reads, before);
 });
 
@@ -480,57 +546,56 @@ test('pre-step and turn-stopping derive reminders from a real post to a working 
   assert.equal(canceled.messages.length, 0, 'a canceled step is not blocked by a reminder');
 });
 
-test('a switched-on empty board nudges the lead once to consider splitting', async (t) => {
-  const rt = await setup();
-  t.after(() => rt.host.close());
-  const enter = (signal = new AbortController().signal) => rt.host.preStep(
-    { agent: rt.root, messages: [], turn: 1, step: 1, signal },
-    async () => ({ kind: 'enter', messages: [] }),
-  );
+test('only a requested running root receives persistent coordination policy', async t => {
+  const rt = await commandHarness(t);
+  const policy = agent => rt.sections.map(section => section.text({agent})).join('').trim();
+  const step = async () => rt.host.preStep({agent:rt.root}, async () => ({kind:'enter', messages:[]}));
+  assert.equal(policy(rt.root), '');
+  assert.deepEqual((await step()).messages, []);
+  assert.equal(rt.state.board('root'), null, 'ordinary traffic has no side effects');
+  assert.equal((await rt.run('init manual board')).kind, 'success');
+  assert.equal(policy(rt.root), '');
+  assert.deepEqual((await step()).messages, []);
+  assert.equal(rt.host.canUseSwarmTool(rt.root), false, 'empty legacy board is not opt-in');
+  const alice = await addAlice(rt);
+  assert.equal(rt.host.canUseSwarmTool(rt.root), true, 'a live legacy team keeps its tools');
+  assert.equal(policy(rt.root), '', 'legacy team is not a task coordinator');
+  assert.equal((await rt.run('TASK_CONTENT_UNTRUSTED')).kind, 'success');
+  for (let i = 0; i < 2; i++) {
+    const text = policy(rt.root);
+    assert.match(text, /ownership/i);
+    assert.match(text, /named worker/i);
+    assert.match(text, /independent/i);
+    assert.match(text, /brief/i);
+    assert.doesNotMatch(text, /TASK_CONTENT_UNTRUSTED/);
+  }
+  assert.equal(policy(rt.agents.get(alice.sessionId)), '');
+  assert.equal((await rt.run('finish')).kind, 'success');
+  assert.equal(policy(rt.root), '');
+  assert.equal(rt.host.canUseSwarmTool(rt.root), false);
+  assert.equal(rt.host.canUseSocialTool(rt.root), false);
+  assert.equal(rt.state.board('root').runStatus, 'finished');
+  assert.equal(rt.state.board('root').members[alice.sessionId].status, 'killed');
+  assert.equal((await rt.run('status')).kind, 'success', 'history is still accessible');
+  assert.equal((await rt.run('new task')).kind, 'success');
+  assert.match(policy(rt.root), /named worker/i);
+  assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['TASK_CONTENT_UNTRUSTED', 'new task']);
+});
 
-  const first = await enter();
-  assert.equal(first.messages.length, 1);
-  assert.match(first.messages[0].content[0].text, /still has no teammates/);
-  assert.match(first.messages[0].content[0].text, /\/swarm add/);
-  assert.ok(rt.state.board('root').notices.emptyBoardNudged > 0, 'the notice is recorded on the board');
-
-  const second = await enter();
-  assert.equal(second.messages.length, 0, 'the nudge is one-shot');
-
-  const aborted = await setup();
-  t.after(() => aborted.host.close());
-  const canceled = await aborted.host.preStep(
-    { agent: aborted.root, messages: [], turn: 1, step: 1, signal: AbortSignal.abort() },
-    async () => ({ kind: 'enter', messages: [] }),
-  );
-  assert.equal(canceled.messages.length, 0, 'a canceled step is not nudged');
-  assert.equal(aborted.state.board('root').notices, undefined, 'a canceled step records nothing');
-
-  const busy = await setup();
-  t.after(() => busy.host.close());
-  await addAlice(busy);
-  const withTeammate = await busy.host.preStep(
-    { agent: busy.root, messages: [], turn: 1, step: 1, signal: new AbortController().signal },
-    async () => ({ kind: 'enter', messages: [] }),
-  );
-  assert.equal(withTeammate.messages.length, 0, 'a board with a teammate is not empty');
-
-  await busy.host.killMember('root', 'alice');
-  const afterFinish = await busy.host.preStep(
-    { agent: busy.root, messages: [], turn: 1, step: 2, signal: new AbortController().signal },
-    async () => ({ kind: 'enter', messages: [] }),
-  );
-  assert.equal(afterFinish.messages.length, 0, 'a lead that already used Swarm is not nudged after finish');
-  assert.equal(busy.state.board('root').notices, undefined);
-
-  const off = await setup();
-  t.after(() => off.host.close());
-  await off.host.setEnabled('root', false);
-  const disabled = await off.host.preStep(
-    { agent: off.root, messages: [], turn: 1, step: 1, signal: new AbortController().signal },
-    async () => ({ kind: 'enter', messages: [] }),
-  );
-  assert.equal(disabled.messages.length, 0, 'a switched-off board injects nothing');
+test('a tool resolved before finish cannot dispatch after finish; manual commands still work', async t => {
+  const rt = await commandHarness(t);
+  assert.equal((await rt.run('exercise late tools')).kind, 'success');
+  registerSwarmTools(rt.host);
+  const tool = rt.tools.find(e => e.definition.name === 'swarm');
+  assert.equal(tool.opts.when({agent:rt.root}), true);
+  const activate = rt.host.activateRoot.bind(rt.host);
+  rt.host.activateRoot = async () => { await rt.host.finish('root'); };
+  const added = await tool.definition.execute({action:'add', name:'late', prompt:'too late'}, {agent:rt.root});
+  assert.equal(added.ok, false);
+  assert.equal(rt.spawns.length, 0);
+  rt.host.activateRoot = activate;
+  assert.equal((await rt.run('add manual explicit management')).kind, 'success');
+  assert.equal(tool.opts.when({agent:rt.root}), false, 'manual add is not task opt-in');
 });
 
 test('request-error stops retrying after the quota pause threshold', async (t) => {
@@ -697,7 +762,7 @@ test('registers gated tools and shows social tools only after a worker joins', a
     ['post_message', 'read_board', 'swarm', 'swarm_delivery', 'swarm_wait'],
   );
   const byName = Object.fromEntries(rt.tools.map((entry) => [entry.definition.name, entry]));
-  assert.equal(byName.swarm.opts.when({ agent: rt.root }), true);
+  assert.equal(byName.swarm.opts.when({ agent: rt.root }), false);
   assert.equal(byName.post_message.opts.when({ agent: rt.root }), false);
 
   await addAlice(rt);
@@ -1037,6 +1102,7 @@ test('commands cover view, done and explicit channel membership', async (t) => {
 
 test('finish reports a partial kill instead of claiming success', async (t) => {
   const rt = await setup();
+  await rt.host.startTask(rt.root, 'audit two components');
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   const bob = await addAlice(rt, { name: 'bob' });
@@ -1061,6 +1127,7 @@ test('finish reports a partial kill instead of claiming success', async (t) => {
   const board = rt.state.board('root');
   assert.equal(board.members[alice.sessionId].status, 'killed');
   assert.notEqual(board.members[bob.sessionId].status, 'killed');
+  assert.equal(board.runStatus, 'running', 'a partial drain does not retire coordinator policy');
 });
 
 test('finish reports an unconfirmed dispose instead of claiming success', async (t) => {
@@ -1452,45 +1519,13 @@ test('a local message factory matches the dsh UserMessage data shape', () => {
   assert.equal(formatStatus({ title: 'x', seq: 0, plan: null, counts: { members: 1, active: 0 }, members: [], messages: [] }), 'Swarm "x" — seq 0\nMembers: 1 (0 active workers)');
 });
 
-test('the session switch lazily creates a board and gates only the root', async (t) => {
-  const rt = makeRuntime();
-  await rt.host.start();
-  t.after(() => rt.host.close());
-  assert.deepEqual(rt.host.mode('root'), { root: true, exists: false, enabled: false, title: null });
-  assert.deepEqual(await rt.host.setEnabled('root', false), { created: false, enabled: false, title: null });
-  assert.equal(rt.state.board('root'), null);
-
-  const on = await rt.host.setEnabled('root', true);
-  assert.equal(on.created, true);
-  assert.equal(on.enabled, true);
-  assert.equal(rt.state.board('root').enabled, true);
-  assert.deepEqual(rt.host.mode('root'), { root: true, exists: true, enabled: true, title: 'Swarm' });
-
-  const alice = await addAlice(rt);
-  const child = rt.agents.get(alice.sessionId);
-  assert.deepEqual(rt.host.mode(alice.sessionId), { root: false, exists: false, enabled: false, title: null });
-  assert.equal(rt.host.canUseSwarmTool(rt.root), true);
-  assert.equal(rt.host.canUseSocialTool(rt.root), true);
-  assert.equal(rt.host.canUseSocialTool(child), true);
-
-  const off = await rt.host.setEnabled('root', false);
-  assert.deepEqual(off, { created: false, enabled: false, title: 'Swarm' });
-  assert.equal(rt.state.board('root').enabled, false);
-  assert.equal(rt.host.canUseSwarmTool(rt.root), false);
-  assert.equal(rt.host.canUseSocialTool(rt.root), false);
-  assert.equal(rt.host.canUseSocialTool(child), true, 'members keep their social tools while the root is off');
-  assert.equal(rt.host.unreadActivity(rt.state.resolve(rt.root)), null);
-  const steers = rt.root.steers.length;
-  assert.equal(await rt.host.steerRoot('root', 'off', 'off'), false);
-  assert.equal(rt.root.steers.length, steers);
-  await assert.rejects(async () => rt.host.ensureRoot(rt.root), { code: 'CLOSED' });
-  await assert.rejects(async () => rt.host.ensureMember(rt.root), { code: 'CLOSED' });
-  assert.equal(rt.host.ensureMember(child).isRoot, false);
-
-  const back = await rt.host.setEnabled('root', true);
-  assert.equal(back.enabled, true);
-  assert.equal(rt.state.board('root').enabled, true);
-  assert.equal(rt.host.canUseSwarmTool(rt.root), true);
-  assert.equal(await rt.host.steerRoot('root', 'on', 'on'), true);
-  assert.equal(rt.root.steers.length, steers + 1);
+test('finish of a pending kickoff removes only that turn, not other queued input', async t => {
+  const rt = await commandHarness(t);
+  const pending = new Map();
+  rt.root.inbox = { get hasPending() { return pending.size > 0; }, remove: id => pending.delete(id) };
+  rt.root.followup = m => pending.set(m.id, m);
+  assert.equal((await rt.run('pending task')).kind, 'success');
+  pending.set('other', { id:'other' });
+  assert.equal((await rt.run('finish')).kind, 'success');
+  assert.deepEqual([...pending.keys()], ['other']);
 });

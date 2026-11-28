@@ -1,4 +1,4 @@
-import { asHostError, contractReceipt, failure, oneLine, parseSwarmInput, splitWords, truncateText } from './host-format.js';
+import { asHostError, contractReceipt, failure, oneLine, splitWords, truncateText } from './host-format.js';
 import { parseAlert } from './quota-watch.js';
 import { formatStatus } from './host-tools.js';
 
@@ -7,7 +7,9 @@ import { coordinationCommand, coordinationHelp } from './coordination-commands.j
 const USAGE = [
   'Swarm — a shared board for a lead session and native teammates.',
   '',
-  '/swarm init [title]                 Create the board for this root session',
+  '/swarm <task>                       Start this root as the coordinator; dispatch begins in its next turn',
+  '/swarm -- <literal task>            Start a task even if its first word is a management command',
+  '/swarm init [title]                 Create a board for manual management (does not start a task)',
   '/swarm add <name> [flags] <task>    Spawn a teammate (alias: start)',
   '  flags: --role worker|monitor  --channel <name>  --wake mentions|anything',
   '         --worktree  --model <provider/model>  --fallback <provider/model>  -- <literal task>',
@@ -86,10 +88,21 @@ function commandError(prefix, error) {
   return { kind: 'error', text: `${prefix}: ${hostError.message}${detail}` };
 }
 
+const MANAGEMENT = new Set([
+  'help', '-h', '--help', 'init', 'status', 'view', 'add', 'start', 'quota', 'merge', 'goal',
+  'post', 'pause', 'resume', 'kill', 'finish', 'done', 'channel', 'reconcile',
+  'assign', 'deliveries', 'submit', 'review', 'clock', 'probe', 'external',
+]);
+
+// CommandRuntime passes only the suffix. Inspect the literal first word before
+// applying management quoting rules; task prose is never re-parsed as a command.
 function parseCommand(rawInput) {
-  const words = parseSwarmInput(rawInput);
-  const verb = (words.shift() ?? 'help').toLowerCase();
-  return { verb, words };
+  const text = (rawInput ?? '').trimStart();
+  const head = /^\S+/.exec(text)?.[0] ?? '';
+  if (!head) return { verb: 'help' };
+  if (head === '--') return { task: text.slice(2).trimStart() };
+  const verb = head.toLowerCase();
+  return MANAGEMENT.has(verb) ? { verb, words: splitWords(text.slice(head.length)) } : { task: text };
 }
 
 export function registerSwarmCommands(host) {
@@ -97,12 +110,16 @@ export function registerSwarmCommands(host) {
     definitionId: '@local/dk-dsh-swarm.commands',
     name: 'swarm',
     description: 'Create and coordinate a Swarm: board, native teammates, posts and a read-only JSON view.',
-    input: { hint: 'init [title] | add <name> <task> | status | goal <text> | post <text> | view' },
+    input: { hint: '<task> | -- <literal task> | status | finish | help' },
     async handler(invocation) {
       const { agent, rawInput, signal } = invocation;
       try {
         signal?.throwIfAborted?.();
-        const { verb, words } = parseCommand(rawInput);
+        const { verb, words, task } = parseCommand(rawInput);
+        if (task !== undefined) {
+          await host.startTask(agent, task, signal);
+          return { kind: 'success', text: 'Swarm task saved and queued for the root coordinator.' };
+        }
         if (verb === 'help' || verb === '' || verb === '-h' || verb === '--help') {
           return { kind: 'success', text: USAGE };
         }

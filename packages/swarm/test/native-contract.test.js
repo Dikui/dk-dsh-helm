@@ -124,6 +124,8 @@ test('invalid contracts never launch a child; spawn failure releases the ID; too
   assert.deepEqual(state.board(root.id).reservations, {});
   assert.deepEqual(state.board(root.id).deliveries, []);
   subagents.startActivation = async spec => ({ childId: spec.childId });
+  // A manually initialized empty board has no model tools until someone joins.
+  assert.equal((await run('add assistant -- prepare workspace')).kind, 'success');
   assert.ok(tools.swarm.parameters.properties.contract);
   const added = await tools.swarm.execute({ action: 'add', name: 'artist', prompt: 'draw', contract }, { agent: root });
   assert.equal(added.ok, true, added.message); // advisory sendMessage missing; committed assignment survives

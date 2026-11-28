@@ -727,26 +727,6 @@ function setTitle(draft, actor, action) {
   return ok({ title });
 }
 
-// The session-level switch only decides whether the root sees Swarm at all.
-// Existing boards default to on; the field is persisted so a reload keeps it.
-function setEnabled(draft, actor, action) {
-  if (actor.role !== 'coordinator') return fail(ERRORS.FORBIDDEN, 'coordinator only');
-  if (typeof action.enabled !== 'boolean') return fail(ERRORS.INVALID_ARGUMENT, 'enabled must be a boolean');
-  draft.enabled = action.enabled;
-  return ok({ enabled: draft.enabled });
-}
-
-// Host notices (for example the empty-board nudge) are recorded on the board so
-// a restart cannot deliver a one-shot hint twice. Values are transition clocks.
-function recordNotice(draft, actor, action, now) {
-  if (actor.role !== 'coordinator') return fail(ERRORS.FORBIDDEN, 'coordinator only');
-  if (typeof action.key !== 'string' || !/^[a-z][a-zA-Z0-9]{0,63}$/.test(action.key)) {
-    return fail(ERRORS.INVALID_ARGUMENT, 'notice key is invalid');
-  }
-  draft.notices = { ...(isPlainObject(draft.notices) ? draft.notices : {}), [action.key]: now };
-  return ok({ key: action.key, at: now });
-}
-
 function isJsonSafe(value, seen = new Set(), depth = 0) {
   if (depth > 64) return false;
   if (value === null) return true;
@@ -1773,16 +1753,32 @@ export function transition(board, actorSessionId, action) {
       else outcome = setTitle(draft, actor, action);
       break;
     }
-    case 'setEnabled': {
-      const denied = requireActor();
-      if (denied) outcome = denied;
-      else outcome = setEnabled(draft, actor, action);
+    case 'startTask': {
+      if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
+      else if (draft.runStatus === 'running') outcome = fail(ERRORS.BUSY, 'a task is running; use /swarm finish before starting another');
+      else if (typeof action.task !== 'string' || !action.task.trim() || !isValidSessionId(action.messageId)) outcome = fail(ERRORS.INVALID_ARGUMENT, 'a nonempty task and message id are required');
+      else if (byteLength(action.task) > draft.limits.maxPlanBytes) outcome = fail(ERRORS.LIMIT, `task exceeds ${draft.limits.maxPlanBytes} bytes`);
+      else {
+        const runs = draft.runs ??= [];
+        runs.push({ task: action.task, messageId: action.messageId, startedAt: now });
+        if (byteLength(JSON.stringify(runs)) > draft.limits.maxBoardBytes) outcome = fail(ERRORS.LIMIT, 'task history is full; start in a new root session');
+        else {
+          draft.runStatus = 'running';
+          outcome = ok();
+        }
+      }
       break;
     }
-    case 'recordNotice': {
-      const denied = requireActor();
-      if (denied) outcome = denied;
-      else outcome = recordNotice(draft, actor, action, now);
+    case 'endTask': {
+      const run = draft.runs?.at(-1);
+      if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
+      else if (draft.runStatus !== 'running' || !run || run.messageId !== action.messageId) outcome = fail(ERRORS.INVALID_STATE, 'task is no longer current');
+      else if (!['failed', 'finished'].includes(action.status)) outcome = fail(ERRORS.INVALID_ARGUMENT, 'invalid task outcome');
+      else {
+        run.status = draft.runStatus = action.status;
+        run.endedAt = now;
+        outcome = ok();
+      }
       break;
     }
     case 'assignDelivery': {

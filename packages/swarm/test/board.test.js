@@ -1386,22 +1386,25 @@ function assertJson(value) {
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
 }
 
-test('the session switch is coordinator-only, boolean, durable and defaults legacy boards on', () => {
-  const board = seedBoard();
-  assert.equal(board.enabled, true);
-  const withWorker = addWorker(board).state;
-  assertFailure(transition(withWorker, WORKER, { type: 'setEnabled', enabled: false }), ERRORS.FORBIDDEN);
-  assertFailure(transition(board, COORD, { type: 'setEnabled', enabled: 'no' }), ERRORS.INVALID_ARGUMENT);
-  const off = transition(board, COORD, { type: 'setEnabled', enabled: false });
-  assert.equal(off.result.ok, true);
-  assert.deepEqual(off.result, { ok: true, enabled: false });
-  assert.equal(off.state.enabled, false);
-  assert.equal(board.enabled, true, 'transition stays pure');
-  const on = transition(off.state, COORD, { type: 'setEnabled', enabled: true });
-  assert.equal(on.state.enabled, true);
-  const legacy = structuredClone(board);
-  delete legacy.enabled;
-  const touched = transition(legacy, COORD, { type: 'setEnabled', enabled: false });
-  assert.equal(touched.state.enabled, false);
-  assert.equal(newBoard(ROOT, 'Swarm', { coordinator: COORD, now: T0, enabled: false }).enabled, false);
+test('task admission is root-only, bounded and cannot overwrite a different run', () => {
+  const board = newBoard(ROOT, 'History', { coordinator: ROOT, enabled: false, now: T0, limits: { maxPlanBytes: 10 } });
+  const start = { type: 'startTask', task: '修复', messageId: 'turn-1' };
+  assertFailure(transition(seedBoard(), COORD, start), ERRORS.FORBIDDEN);
+  assertFailure(transition(board, ROOT, { ...start, task: '    ' }), ERRORS.INVALID_ARGUMENT);
+  assertFailure(transition(board, ROOT, { ...start, task: '这有十二' }), ERRORS.LIMIT);
+  const result = transition(board, ROOT, start);
+  assert.equal(result.result.ok, true);
+  const running = result.state;
+  assert.equal(running.runStatus, 'running');
+  assert.equal(board.runStatus, undefined);
+  assert.equal(running.title, 'History');
+  assert.deepEqual(running.plan, board.plan);
+  assertFailure(transition(running, ROOT, start), ERRORS.BUSY);
+  const end = { type: 'endTask', status: 'finished', messageId: start.messageId };
+  assertFailure(transition(running, ROOT, { ...end, messageId: 'stale' }), ERRORS.INVALID_STATE);
+  const ended = transition(running, ROOT, end).state;
+  assert.equal(ended.runStatus, 'finished');
+  assert.deepEqual(ended.runs.map(({task, status}) => ({task, status})), [{task:'修复', status:'finished'}]);
+  assertJson(ended);
+  assertFailure(transition(ended, ROOT, {type:'setEnabled', enabled:true}), ERRORS.INVALID_ACTION);
 });
