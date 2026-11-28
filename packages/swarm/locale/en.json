@@ -1,1 +1,1 @@
-{"meta":{"title":"Swarm Board","description":"Coordinate a session's members using a durable blackboard, channels and directed doorbells. Inspect a bounded snapshot in the sidebar."}}
+{"meta":{"title":"Swarm Board","description":"Send /swarm <task> in a root session to have a coordinator delegate and verify work. Follow progress on the Helm board."}}

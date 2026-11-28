@@ -1,1 +1,1 @@
-{"meta":{"title":"Swarm 协作黑板","description":"在一个根会话内让成员通过持久黑板、频道与定向门铃协作；在右栏查看近况。"}}
+{"meta":{"title":"Swarm 协作黑板","description":"在根会话发送 /swarm <任务>，由协调者派工、核查并汇总。通过 Helm 黑板查看进度。"}}
