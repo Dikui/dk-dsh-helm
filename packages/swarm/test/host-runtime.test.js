@@ -27,7 +27,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     // The installed CommandRuntime does not drive a model by itself. Record exactly
     // what the plugin hands the root inbox; the scripted worker uses the real tool registry below.
     const root = { id: 'root-1', status: 'idle', session: { append() {} }, steers: [], turns: [],
-      inbox: { hasPending: false, nextTurn: [], nextStep: [] }, runMaintenance: fn => fn(signal),
+      inbox: { hasPending: false, remove: () => false }, runMaintenance: fn => fn(signal),
       followup(message) { this.turns.push(message); }, steer(message) { this.steers.push(message); } };
     agents.set(root.id, root);
     const children = new Map();
@@ -129,7 +129,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const ordinaryPrompt = await runtimeCtx.promptText(root);
     const launch = await command(root, `/swarm ${objective}`);
     assert.equal(launch.kind, 'success', launch.text);
-    assert.deepEqual(root.turns.map(turn => [turn.role, turn.content[0].text]), [['user', objective]]);
+    assert.deepEqual(root.turns.map(turn => [turn.role, turn.content]), [['user', [{ type: 'text', text: objective }]]);
     const leadPrompt = await runtimeCtx.promptText(root);
     assert.notEqual(leadPrompt, ordinaryPrompt, 'the root receives a distinct coordinator role');
     assert.match(leadPrompt, /coordinat|orchestrat/i);
