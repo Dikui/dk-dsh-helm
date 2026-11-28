@@ -46,7 +46,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
         children.set(agent.id, { root });
         childTask = (async () => {
           await gateReady;
-          assert.doesNotMatch(await promptText(agent), /swarm coordinator/i);
+          assert.equal(await promptText(agent), await promptText({ id: 'unrelated-session' }), 'workers do not inherit the root coordinator policy');
           assert.deepEqual(await toolNames(agent), ['post_message', 'read_board', 'swarm_wait']);
           const denied = await invoke(agent, 'swarm', { action: 'status' });
           assert.equal(denied.isError, true);
@@ -138,7 +138,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     assert.ok(!leadPrompt.includes(objective), 'the user task is not a system instruction');
     assert.equal(await runtimeCtx.promptText({ id: 'stranger' }), ordinaryPrompt);
     const taskView = JSON.parse((await command(root, '/swarm view')).text);
-    assert.ok(JSON.stringify(taskView).includes(objective), 'inspect the requested goal even before any member joins');
+    assert.equal(taskView.currentTask, objective, 'inspect the requested goal even before any member joins');
     assert.deepEqual(await toolNames(root), ['swarm']);
     // Optional capabilities never turn a missing sandbox/route into shared or inherited dispatch.
     assert.equal((await command(root, '/swarm add blocked --worktree -- do not spawn')).kind, 'error');
