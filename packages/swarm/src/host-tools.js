@@ -99,6 +99,11 @@ export function registerSwarmTools(host) {
     host.ctx.tools.register(definition, { when });
   };
 
+  // Tool sets may be resolved before finish. Recheck synchronously after activation.
+  function requireSocialTool(agent) {
+    if (!host.canUseSocialTool(agent)) throw failure('CLOSED', 'no active swarm for this tool');
+  }
+
   register(
     {
       name: 'swarm',
@@ -317,7 +322,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
-          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
+          requireSocialTool(exec.agent);
           const result = await host.post(entry.rootId, exec.agent.id, args.text, args.channel);
           if (!result.ok) throw failure(result.code, result.message);
           return { ok: true, seq: result.seq, message: result.message };
@@ -347,7 +352,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
-          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
+          requireSocialTool(exec.agent);
           const preview = args.peek !== true;
           if (preview && exec.token == null) {
             throw failure('MISSING_DELIVERY_TOKEN', 'Cannot confirm this read without a tool execution token.');
@@ -391,7 +396,7 @@ export function registerSwarmTools(host) {
         try {
           const entry = host.ensureMember(exec.agent);
           await host.activateRoot(host.state.rootAgent(entry.rootId));
-          if (!host.canUseSocialTool(exec.agent)) throw failure('CLOSED', 'no active swarm for this tool');
+          requireSocialTool(exec.agent);
           const result = await host.wait(entry.rootId, exec.agent.id, args);
           if (result.ok && result.waiting) {
             exec.concludeTurn?.();

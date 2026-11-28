@@ -86,6 +86,20 @@ async function nativeHarness() {
   return { host, state, root, subagents: ctx.subagents, tools, run: rawInput => command.handler({ agent: root, rawInput }) };
 }
 
+test('documented management verbs and aliases never launch a coordinator turn', async () => {
+  let command;
+  const launches = [];
+  registerSwarmCommands({ctx:{commands:{register: def => { command = def; }}},
+    state:{resolve: () => null, board: () => null}, startTask: (_agent, task) => launches.push(task)});
+  const run = rawInput => command.handler({agent:{id:'root'}, rawInput});
+  const {text} = await run('help');
+  const verbs = [...text.matchAll(/^\/swarm ([a-z]+(?:\|[a-z]+)*)\b/gm)].flatMap(m => m[1].split('|'));
+  for (const verb of new Set([...verbs, '-h', '--help', 'start', 'reconcile'])) await run(verb);
+  assert.deepEqual(launches, []);
+  await run('-- finish this documentation');
+  assert.deepEqual(launches, ['finish this documentation']);
+});
+
 test('native add freezes the criterion into the actual first prompt and notifies the registered owner only after commit', async () => {
   const { state, root, run, subagents } = await nativeHarness();
   const events = [];

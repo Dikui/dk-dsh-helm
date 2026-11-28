@@ -21,7 +21,7 @@ const USAGE = [
   '/swarm goal <text>                  Set/replace the plan goal',
   '/swarm post <text>                  Post as yourself',
   '/swarm pause|resume|kill <name>     Manage a teammate',
-  '/swarm finish [name]                Kill one member, or all teammates',
+  '/swarm finish [name]                End this run and keep the board; with a name, stop only that teammate',
   '/swarm done [note]                  Post the [done] end marker (does not kill anyone)',
   '/swarm channel create <name> [topic]  Create a channel (root)',
   '/swarm channel list                 List channels',
@@ -140,7 +140,7 @@ export function registerSwarmCommands(host) {
 
         let entry = host.state.resolve(agent);
         if (!entry) {
-          throw failure('NOT_MEMBER', 'no swarm here; run /swarm init on a root session first');
+          throw failure('NOT_MEMBER', 'no swarm here; start one with /swarm <task> on an idle root session');
         }
 
         const coordination = await coordinationCommand(host, invocation, verb, words);
