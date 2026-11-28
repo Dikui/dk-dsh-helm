@@ -141,6 +141,13 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const taskView = JSON.parse((await command(root, '/swarm view')).text);
     assert.equal(taskView.currentTask, objective, 'inspect the requested goal even before any member joins');
     assert.deepEqual(await toolNames(root), ['swarm']);
+    // Match the installed loop: resolve role/tools, then deliver claimed input
+    // through the scoped pre-step middleware before making any model tool calls.
+    const { agentEvents } = require('@deepseek-ai/dsh-agent');
+    const messages = [root.turns[0]];
+    const decision = await agentEvents(runtimeCtx.ctx, root).waterfall('agent/pre-step',
+      { messages, turn: 1, step: 1, signal }, async () => ({ kind: 'enter', messages }));
+    assert.deepEqual(decision.messages, messages);
     // Optional capabilities never turn a missing sandbox/route into shared or inherited dispatch.
     assert.equal((await command(root, '/swarm add blocked --worktree -- do not spawn')).kind, 'error');
     const deniedRoute = await invoke(root, 'swarm', { action: 'add', name: 'blocked', prompt: 'do not spawn', modelRoute: { provider: 'unavailable', model: 'm' } });
