@@ -303,6 +303,22 @@ test('validateDispatchRoutes inherits the parent route when only a fallback is g
 // Account advisory
 // ---------------------------------------------------------------------------
 
+test('wallet reads follow an explicit run’s lifetime, not the saved legacy switch', async () => {
+  const { host, state } = makeRuntime();
+  const member = { role: 'worker', status: 'working' };
+  const board = { enabled: false, runStatus: 'running', quotaWatch: {currency:'USD',threshold:1}, members: {alice:member} };
+  state.roots = () => ['root'];
+  state.board = () => board;
+  let reads = 0;
+  host.quotaAdvisory = async () => { reads++; return {supported:false}; };
+  await host.walletAlerts.poll();
+  assert.equal(reads, 1, 'explicit launch overrides a stale off switch');
+  board.runStatus = 'finished';
+  board.enabled = true;
+  await host.walletAlerts.poll();
+  assert.equal(reads, 1, 'finishing stops account reads even if a legacy roster remains');
+});
+
 test('quota advisory reports exact wallets and never fabricates a percentage', async () => {
   const account = {
     async getBalance(client) {

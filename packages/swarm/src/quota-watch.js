@@ -1,3 +1,4 @@
+import { hasTeammate, rootParticipates } from './coordinator.js';
 import { failure } from './host-format.js';
 
 // Only compare like-for-like first-party recharge wallets. Promotional credits,
@@ -16,7 +17,7 @@ export class WalletAlerts {
     if (this.busy || this.host.disposed) return;
     const watches = this.host.state.roots().flatMap(rootId => {
       const board = this.host.state.board(rootId);
-      return board && board.enabled !== false && board.quotaWatch && this.host.state.rootAgent(rootId) && Object.values(board.members).some(m => m.role !== 'coordinator' && m.status !== 'killed')
+      return board?.quotaWatch && this.host.state.rootAgent(rootId) && rootParticipates(board) && hasTeammate(board)
         ? [{ rootId, watch: board.quotaWatch }] : [];
     });
     if (!watches.length) return;
