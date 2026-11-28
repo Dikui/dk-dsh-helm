@@ -16,10 +16,13 @@ function localBrowserOwner(ctx, peer) {
   return Boolean(version && loopback.check(host, version === 6 ? 'ipv6' : 'ipv4'));
 }
 
+function hasSessionId(payload) {
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    && typeof payload.sessionId === 'string' && payload.sessionId.length > 0 && payload.sessionId.length <= 512;
+}
+
 function validRequest(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
-    || typeof payload.sessionId !== 'string' || !payload.sessionId.length || payload.sessionId.length > 512
-    || Object.keys(payload).some(key => key !== 'sessionId' && key !== 'cursor')) return false;
+  if (!hasSessionId(payload) || Object.keys(payload).some(key => key !== 'sessionId' && key !== 'cursor')) return false;
   const { cursor } = payload;
   return cursor === null || (cursor && typeof cursor === 'object' && !Array.isArray(cursor)
     && typeof cursor.etag === 'string' && cursor.etag.length <= 256
@@ -27,11 +30,8 @@ function validRequest(payload) {
     && Object.keys(cursor).every(key => key === 'etag' || key === 'since'));
 }
 
-function validModeRequest(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
-    || typeof payload.sessionId !== 'string' || !payload.sessionId.length || payload.sessionId.length > 512
-    || Object.keys(payload).some(key => key !== 'sessionId' && key !== 'enabled')) return false;
-  return payload.enabled === undefined || typeof payload.enabled === 'boolean';
+function validStatusRequest(payload) {
+  return hasSessionId(payload) && Object.keys(payload).length === 1;
 }
 
 const response = (result, status = 200) => Response.json(result, { status, headers: { 'cache-control': 'no-store' } });
@@ -42,8 +42,8 @@ const failure = (status, code, message) => response({ ok: false, error: { code, 
 export function registerSwarmLive(host) {
   host.ctx.inject(['connection', 'webServer'], (ctx) => {
     const read = createLiveReader({ visiblePosts: host.state.api.visiblePosts });
-    ctx.connection.fetch.register({
-      path: '/api/dk-swarm/liveView', methods: ['POST'], requestBody: 'buffered',
+    const registerRead = (path, validate, project) => ctx.connection.fetch.register({
+      path, methods: ['POST'], requestBody: 'buffered',
       async fetch(request) {
         // An API operator also has principal=owner. Only the signed browser
         // cookie (including Desktop's proxy) admits to this particular Peer.
@@ -54,14 +54,14 @@ export function registerSwarmLive(host) {
           payload = await request.json().catch(() => null);
         }
         request.signal.throwIfAborted();
-        if (!validRequest(payload)) return failure(400, 'swarm/bad-request', 'Expected a session ID and a Swarm view cursor.');
-        // Never resolve a child through its membership/ancestor to a root, nor
-        // create or wake a session. Same root-only constraint as /swarm view.
-        const { sessionId, cursor } = payload;
-        const board = host.state.board(sessionId);
-        return response({ ok: true, value: read(board?.rootId === sessionId ? board : null, cursor) });
+        if (!validate(payload)) return failure(400, 'swarm/bad-request', 'Invalid Swarm read request.');
+        // Exact root lookup only. Neither read creates a board or wakes an agent.
+        const board = host.state.board(payload.sessionId);
+        return response({ ok: true, value: project(board?.rootId === payload.sessionId ? board : null, payload) });
       },
     });
+    registerRead('/api/dk-swarm/liveView', validRequest, (board, { cursor }) => read(board, cursor));
+    registerRead('/api/dk-swarm/status', validStatusRequest, board => ({ running: board?.runStatus === 'running' }));
   });
 }
 
@@ -93,48 +93,6 @@ export function registerSwarmModelOptions(host, modelOptions) {
           return response({ ok: true, value: { options } });
         } catch (error) {
           return failure(400, 'swarm/invalid-model-options', error?.message ?? 'Invalid model options.');
-        }
-      },
-    });
-  });
-}
-
-/**
- * Session-level Swarm switch for the model menu. The read is available to the
- * local owner only; the write is root-only and never infers a root from a
- * child's membership. Turning it on creates the board lazily; turning it off
- * keeps the board and members but hides the root's Swarm context.
- */
-export function registerSwarmMode(host) {
-  host.ctx.inject(['connection', 'webServer'], (ctx) => {
-    ctx.connection.fetch.register({
-      path: '/api/dk-swarm/mode', methods: ['POST'], requestBody: 'buffered',
-      async fetch(request) {
-        const { peer } = ctx.connection.admit(request);
-        if (!localBrowserOwner(ctx, peer)) return failure(403, 'swarm/forbidden', 'Only the local Host owner can change Swarm mode.');
-        let payload;
-        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json') {
-          payload = await request.json().catch(() => null);
-        }
-        request.signal.throwIfAborted();
-        if (!validModeRequest(payload)) return failure(400, 'swarm/bad-request', 'Expected a session ID and an optional boolean mode.');
-        const { sessionId } = payload;
-        const mode = host.mode(sessionId);
-        if (!mode.root) return failure(403, 'swarm/forbidden', 'Only the root session can manage Swarm mode.');
-        if (!Object.hasOwn(payload, 'enabled')) return response({ ok: true, value: mode });
-        try {
-          const result = await host.setEnabled(sessionId, payload.enabled);
-          return response({
-            ok: true,
-            value: { root: true, exists: result.title !== null, enabled: result.enabled, title: result.title },
-          });
-        } catch (error) {
-          const code = typeof error?.code === 'string' ? error.code : '';
-          const status = code === 'FORBIDDEN' || code === 'NOT_MEMBER' ? 403
-            : code === 'NOT_FOUND' || code === 'INVALID_SESSION' ? 404
-              : code === 'EXISTS' ? 409 : code ? 400 : 500;
-          if (!code) return failure(500, 'swarm/internal', 'Swarm mode update failed.');
-          return failure(status, `swarm/${code.toLowerCase()}`, error.message ?? 'Swarm mode update failed.');
         }
       },
     });

@@ -5,11 +5,11 @@ import { BoardState } from './src/host-state.js';
 import { SwarmHost } from './src/host-runtime.js';
 import { registerSwarmTools } from './src/host-tools.js';
 import { registerSwarmCommands } from './src/host-commands.js';
-import { registerSwarmLive, registerSwarmMode, registerSwarmModelOptions } from './src/host-live.js';
+import { registerSwarmLive, registerSwarmModelOptions } from './src/host-live.js';
 import { createModelOptions } from './src/model-options.js';
 
 export const name = 'dk-dsh-swarm';
-export const inject = ['storageDomain', 'subagents', 'tools', 'commands', 'workingDirectory', 'agents'];
+export const inject = ['storageDomain', 'subagents', 'tools', 'commands', 'workingDirectory', 'agents', 'systemPrompt'];
 
 /**
  * Host half of Swarm. The board/state machine lives in board.js (core); this
@@ -47,7 +47,6 @@ export async function apply(ctx) {
   registerSwarmCommands(host);
   registerSwarmLive(host);
   registerSwarmModelOptions(host, modelOptions);
-  registerSwarmMode(host);
 
   return () => host?.close();
 }

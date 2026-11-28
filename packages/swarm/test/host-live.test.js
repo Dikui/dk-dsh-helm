@@ -18,18 +18,23 @@ function fixtureState() {
 // Simulate only Connection's already-admitted Peer boundary; the runtime test
 // below exercises Host/Origin, signed cookies and actual channel disposal.
 function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = fixtureState() } = {}) {
-  let handler, peer;
+  const routes = new Map();
+  let peer;
   const owner = { principal: { kind: 'owner' } };
   registerSwarmLive({ state, ctx: { inject(_, apply) {
     apply({ webServer: { host }, connection: { browserPeer: owner, allowsRemoteAuthorities,
-      admit: () => ({ peer }), fetch: { register(route) { handler = route.fetch; } } } });
+      admit: () => ({ peer }), fetch: { register(route) { routes.set(route.path, route.fetch); } } } });
   } } });
-  return { async read(data = payload, admitted = owner, abort = signal) {
+  async function call(path, data, admitted = owner, abort = signal) {
     peer = admitted;
-    const request = new Request('http://localhost/api/dk-swarm/liveView', { method: 'POST',
+    const request = new Request(`http://localhost${path}`, { method: 'POST',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal: abort });
-    return (await handler(request)).json();
-  } };
+    return (await routes.get(path)(request)).json();
+  }
+  return {
+    read: (data = payload, ...rest) => call('/api/dk-swarm/liveView', data, ...rest),
+    status: (data, ...rest) => call('/api/dk-swarm/status', data, ...rest),
+  };
 }
 
 test('only the selected root receives its public view and can resume it', async () => {
@@ -47,11 +52,25 @@ test('only the selected root receives its public view and can resume it', async 
   }
 });
 
+test('status reports only an explicitly running root, without reading posts or leaking board data', async () => {
+  const board = { rootId: 'root', title: 'Private', enabled: true };
+  const { status } = harness({ state: { board: id => id === 'root' ? board : null,
+    api: { visiblePosts: () => assert.fail('status must not project the board') } } });
+  const idle = { ok: true, value: { running: false } };
+  assert.deepEqual(await status({ sessionId: 'root' }), idle, 'legacy switch alone is not a run');
+  board.runStatus = 'running';
+  assert.deepEqual(await status({ sessionId: 'root' }), { ok: true, value: { running: true } });
+  assert.deepEqual(await status({ sessionId: 'child' }), idle);
+  board.runStatus = 'finished';
+  assert.deepEqual(await status({ sessionId: 'root' }), idle);
+});
+
 test('LiveShare, API owners and remotely exposed Hosts cannot look up any board', async () => {
   const state = { ...fixtureState(), board: () => assert.fail('denied caller read board') };
   const local = harness({ state });
   for (const peer of [{ principal: { kind: 'share-viewer' } }, { principal: { kind: 'owner' } }, null]) {
     assert.equal((await local.read(payload, peer)).error.code, 'swarm/forbidden');
+    assert.equal((await local.status({ sessionId: 'root' }, peer)).error.code, 'swarm/forbidden');
   }
   for (const config of [{ host: '192.0.2.1' }, { host: '::' }, { host: '::ffff:192.0.2.1' },
     { host: 'invalid' }, { allowsRemoteAuthorities: true }]) {
@@ -63,7 +82,10 @@ test('LiveShare, API owners and remotely exposed Hosts cannot look up any board'
 });
 
 test('only the live read shape reaches the board; aborted requests never project it', async () => {
-  const { read } = harness({ state: { ...fixtureState(), board: () => assert.fail('invalid call read board') } });
+  const { read, status } = harness({ state: { ...fixtureState(), board: () => assert.fail('invalid call read board') } });
+  for (const data of [null, {}, { sessionId: '' }, { sessionId: 'root', enabled: true }, payload]) {
+    assert.equal((await status(data)).error.code, 'swarm/bad-request');
+  }
   for (const data of [null, {}, [], { sessionId: '' }, { ...payload, options: {} },
     { ...payload, cursor: 'x' }, { ...payload, cursor: { etag: 'v', since: -1 } }]) {
     assert.equal((await read(data)).error.code, 'swarm/bad-request');
@@ -118,6 +140,11 @@ test('installed Connection: only a trusted browser cookie reads the local RPC un
       const denied = await host.connection.createSharedFetchHandler('/api').fetch(request, viewer);
       assert.equal(denied.status, 403);
     } finally { await viewer.dispose(); }
+    const rpc = (path, body) => fetch(new URL(`api/dk-swarm/${path}`, base), { method: 'POST',
+      headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await rpc('mode', { sessionId: 'root', enabled: true })).status, 404);
+    assert.equal((await rpc('status', { sessionId: 'root', enabled: true })).status, 400);
+    assert.deepEqual(await (await rpc('status', { sessionId: 'root' })).json(), { ok: true, value: { running: false } });
     const owner = await read({ cookie, origin: base });
     assert.equal((await owner.json()).value.view.title, 'Local board');
     assert.equal(owner.headers.get('cache-control'), 'no-store');
