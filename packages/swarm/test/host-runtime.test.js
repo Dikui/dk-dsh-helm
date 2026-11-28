@@ -135,6 +135,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const leadPrompt = await runtimeCtx.promptText(root);
     assert.notEqual(leadPrompt, ordinaryPrompt, 'the root receives a distinct coordinator role');
     assert.match(leadPrompt, /coordinat|orchestrat/i);
+    assert.match(leadPrompt, /board post.*(?:sequence|number)/i, 'text-only evidence has a review path that does not require writing files');
     assert.ok(!leadPrompt.includes(objective), 'the user task is not a system instruction');
     assert.equal(await runtimeCtx.promptText({ id: 'stranger' }), ordinaryPrompt);
     const taskView = JSON.parse((await command(root, '/swarm view')).text);
