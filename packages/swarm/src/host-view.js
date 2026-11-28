@@ -162,6 +162,12 @@ export function buildPublicView(board, options = {}) {
   const totalLimit = clampInt(options.totalLimit, VIEW_TOTAL_LIMIT, 512, VIEW_TOTAL_LIMIT);
   const allMembers = Object.values(board.members ?? {});
   const allPosts = (board.posts ?? []).filter((post) => post.kind !== 'control');
+  // A reopened board may still have an earlier plan. Publish only this run's
+  // bounded brief, not the durable run records or their queue identities.
+  const { runStatus } = board;
+  const run = ['running', 'finished', 'failed'].includes(runStatus) ? { runStatus } : {};
+  const brief = runStatus === 'running' && Array.isArray(board.runs) && board.runs.at(-1)?.task;
+  if (typeof brief === 'string') run.currentTask = truncateText(brief, 300);
 
   const members = allMembers.slice(0, memberLimit).map((raw) => {
     const channels = Array.isArray(raw.channels)
@@ -199,6 +205,7 @@ export function buildPublicView(board, options = {}) {
     const packet = {
       v: 1,
       title: truncateText(String(board.title ?? 'Swarm'), 120),
+      ...run,
       seq: board.seq ?? 0,
       plan: normalizePlan(board.plan),
       counts,
@@ -213,6 +220,7 @@ export function buildPublicView(board, options = {}) {
   const packet = {
     v: 1,
     title: truncateText(String(board.title ?? 'Swarm'), 64),
+    ...(run.runStatus ? { runStatus } : {}),
     seq: board.seq ?? 0,
     plan: null,
     counts,

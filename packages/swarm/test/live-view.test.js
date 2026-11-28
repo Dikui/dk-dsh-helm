@@ -31,6 +31,24 @@ test('an unchanged public view returns no snapshot, including after a private-on
   }
 });
 
+test('a new task on an old board gets a bounded current-task preview, never the raw run history', () => {
+  const read = createLiveReader();
+  const legacy = board(1, {plan: {goal: 'old goal'}});
+  const base = read(legacy, null);
+  assert.equal(base.view.runStatus, undefined);
+  const state = {...legacy, runStatus: 'running', runs: [{task: 'prior brief'}, {task: 'new task '.repeat(120), messageId: 'private-id'}]};
+  const started = read(state, from(base));
+  assert.equal(started.kind, 'delta');
+  assert.equal(started.view.runStatus, 'running');
+  assert.match(started.view.currentTask, /^new task/);
+  assert.ok(started.view.currentTask.length <= 300);
+  assert.equal(started.view.plan.goal, 'old goal', 'keep the persisted plan distinct');
+  assert.doesNotMatch(JSON.stringify(started), /prior brief|private-id/);
+  const ended = read({...state, runStatus: 'finished'}, from(started));
+  assert.equal(ended.view.runStatus, 'finished');
+  assert.equal(ended.view.currentTask, undefined);
+});
+
 test('polling an unchanged board does not reread member posts', () => {
   let scans = 0;
   // Stand-in for the core's visibility query used to calculate a member's unread count.
