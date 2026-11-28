@@ -129,7 +129,9 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const ordinaryPrompt = await runtimeCtx.promptText(root);
     const launch = await command(root, `/swarm ${objective}`);
     assert.equal(launch.kind, 'success', launch.text);
-    assert.deepEqual(root.turns.map(turn => [turn.role, turn.content]), [['user', [{ type: 'text', text: objective }]]);
+    assert.deepEqual(root.turns.map(turn => ({ role: turn.role, content: turn.content })), [
+      { role: 'user', content: [{ type: 'text', text: objective }] },
+    ]);
     const leadPrompt = await runtimeCtx.promptText(root);
     assert.notEqual(leadPrompt, ordinaryPrompt, 'the root receives a distinct coordinator role');
     assert.match(leadPrompt, /coordinat|orchestrat/i);
