@@ -2,15 +2,13 @@ window.__ModuleLoader__.load({
   id: '@local/dk-dsh-swarm',
   factory(require) {
     const React = require('react'), h = React.createElement;
-    // The shared model menu control is the app's own primitives. Fall back to
-    // the local control only for hosts and tests that do not expose it.
-    const primitives = (() => { try { return require('@deepseek-ai/dsh-client-ui-primitives') ?? null; } catch { return null; } })();
     const ns = 'dkSwarm', pages = ['overview','board','members','graph','options'];
     const dictionaries = {
-      en: { title:'Swarm board', helm:'Helm', guide:'Messages, members and directed mentions in this session.', live:'Live', refresh:'Refresh now', loading:'Reading…', retry:'Retry now', retrying:'Could not refresh. Retrying automatically.', unavailable:'Live view unavailable. Use /swarm view in the local root session.', start:'Boards are shown in their root session. Switch back to the root session; if it has no board, run /swarm init.', overview:'Overview', board:'Board', members:'Members', graph:'Mention graph', all:'All channels', empty:'Nothing in this snapshot.', seq:'Snapshot', goal:'Goal', tasks:'Tasks', threads:'Threads', unread:'unread', cutoff:'Through message', edges:'Directed mentions in the displayed message window', active:'active', count:'members', channel:'Channel', window:'Latest messages in this snapshot', swarm:'Swarm', swarmHint:'Expose this session’s Swarm tools and reminders only while on.', swarmFailed:'Could not change Swarm mode.'},
-      zh: { title:'Swarm 黑板', helm:'Helm', guide:'查看本会话的消息、成员及定向呼唤。', live:'实时', refresh:'立即刷新', loading:'读取中…', retry:'立即重试', retrying:'刷新失败，将自动重试。', unavailable:'实时视图不可用。可在本机根会话使用 /swarm view。', start:'此面板只显示根会话的黑板。若在子会话请切回根会话；尚未建板可运行 /swarm init。', overview:'概览', board:'黑板', members:'成员', graph:'呼唤关系', all:'所有频道', empty:'当前快照暂无记录。', seq:'快照', goal:'目标', tasks:'任务', threads:'讨论线', unread:'未读', cutoff:'截至消息', edges:'当前消息窗口内的定向呼唤', active:'活跃', count:'成员', channel:'频道', window:'当前快照中的近期消息', swarm:'Swarm', swarmHint:'开启后才会向本会话注入 Swarm 工具和提醒。', swarmFailed:'无法切换 Swarm 开关。'},
+      en: { title:'Swarm board', helm:'Helm', guide:'Messages, members and directed mentions in this session.', live:'Live', refresh:'Refresh now', loading:'Reading…', retry:'Retry now', retrying:'Could not refresh. Retrying automatically.', unavailable:'Live view unavailable. Use /swarm view in the local root session.', start:'Boards are shown in their root session. Switch back to the root session; if it has no board, run /swarm init.', overview:'Overview', board:'Board', members:'Members', graph:'Mention graph', all:'All channels', empty:'Nothing in this snapshot.', seq:'Snapshot', goal:'Goal', tasks:'Tasks', threads:'Threads', unread:'unread', cutoff:'Through message', edges:'Directed mentions in the displayed message window', active:'active', count:'members', channel:'Channel', window:'Latest messages in this snapshot', swarm:'Swarm'},
+      zh: { title:'Swarm 黑板', helm:'Helm', guide:'查看本会话的消息、成员及定向呼唤。', live:'实时', refresh:'立即刷新', loading:'读取中…', retry:'立即重试', retrying:'刷新失败，将自动重试。', unavailable:'实时视图不可用。可在本机根会话使用 /swarm view。', start:'此面板只显示根会话的黑板。若在子会话请切回根会话；尚未建板可运行 /swarm init。', overview:'概览', board:'黑板', members:'成员', graph:'呼唤关系', all:'所有频道', empty:'当前快照暂无记录。', seq:'快照', goal:'目标', tasks:'任务', threads:'讨论线', unread:'未读', cutoff:'截至消息', edges:'当前消息窗口内的定向呼唤', active:'活跃', count:'成员', channel:'频道', window:'当前快照中的近期消息', swarm:'Swarm'},
     };
     Object.assign(dictionaries.en, {
+      running:'Swarm running', openBoard:'Open the Helm board', currentTask:'Current task',
       modelOptions:'Model candidates', options:'Model candidates', candidatePool:'Candidate pool',
       manualInvalid:'Provider and model are required.', manualDuplicate:'That route is already selected.', added:'Added.',
       modelOptionsHint:'Pick the routes the Helm panel offers to the Swarm lead. This list is a candidate pool, not an authorization; dispatch still checks this Session\'s subagent model policy.',
@@ -25,6 +23,7 @@ window.__ModuleLoader__.load({
       reloadOptions:'Reload', unsaved:'Unsaved changes',
     });
     Object.assign(dictionaries.zh, {
+      running:'Swarm 运行中', openBoard:'打开 Helm 看板', currentTask:'本轮任务',
       modelOptions:'模型候选', options:'模型候选', candidatePool:'候选池',
       manualInvalid:'Provider 和 Model 都不能为空。', manualDuplicate:'这条路由已经选中。', added:'已添加。',
       modelOptionsHint:'选择 Helm 提供给 Swarm lead 的候选路由。它只是候选清单，不是授权；实际派发仍按本 Session 的子智能体模型策略校验。',
@@ -40,6 +39,8 @@ window.__ModuleLoader__.load({
     });
     const helmCss = `
 .dk-helm{display:flex;height:100%;min-height:0;background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,inherit);overflow-wrap:anywhere}
+.dk-helm-running{appearance:none;white-space:nowrap;color:var(--dsw-alias-state-success-primary,#1f8a4c);background:transparent;border:1px solid currentColor;border-radius:999px;font:inherit;font-size:12px;line-height:18px;padding:2px 9px;cursor:pointer}
+.dk-helm-running:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
 .dk-helm-nav{width:208px;flex:none;display:flex;flex-direction:column;gap:2px;padding:16px 12px;border-right:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));overflow:auto;box-sizing:border-box}
 .dk-helm-brand{font-size:15px;line-height:22px;font-weight:600;padding:0 8px 10px;letter-spacing:.01em}
 .dk-helm-group{padding:8px 8px 4px;font-size:11px;line-height:16px;letter-spacing:.08em;text-transform:uppercase;color:var(--dsw-alias-label-caption,#888)}
@@ -110,6 +111,7 @@ window.__ModuleLoader__.load({
       const all = (xs, predicate) => Array.isArray(xs) && xs.every(predicate);
       const p = d?.plan;
       if (d?.v !== 1 || !str(d.title) || !count(d.seq)
+        || (d.currentTask !== undefined && (!str(d.currentTask) || d.currentTask.length > 300))
         || !['members','active','messages','channels'].every(k => count(d.counts?.[k]))
         || !(p === null || (p && str(p.goal) && all(p.tasks,x => x && str(x.id) && str(x.title) && str(x.status) && (!x.owner || str(x.owner))) && all(p.threads,x => x && str(x.id) && str(x.channel) && str(x.goal))))
         || !all(d.members,x => x && str(x.name) && str(x.role) && str(x.status) && count(x.unread) && count(x.lastSeq))
@@ -133,6 +135,17 @@ window.__ModuleLoader__.load({
       return validateView({...view, messages});
     }
 
+    function unavailable(err) {
+      return ['swarm/forbidden','swarm/bad-request'].includes(err?.code) || [400,401,403,404].includes(err?.status);
+    }
+    async function postSwarm(path,payload,signal) {
+      const response=await fetch(`api/dk-swarm/${path}`,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify(payload),signal});
+      if (!response.ok) throw Object.assign(Error(`Swarm transport: HTTP ${response.status}`),{status:response.status});
+      const result=await response.json();
+      if (result?.ok!==true) throw Object.assign(Error(result?.error?.message ?? 'Swarm transport error'),{code:result?.error?.code});
+      return result.value;
+    }
     // One owner, one request at a time. Only visible successful reads advance the cursor.
     const initial = {data:null, status:'loading', error:''};
     function watchBoard(loadBoard, publish) {
@@ -177,7 +190,7 @@ window.__ModuleLoader__.load({
           update(data, data ? 'ready' : 'empty');
         } catch (err) {
           const reason = String(err?.message ?? err);
-          if (!stopped && (['swarm/forbidden','swarm/bad-request'].includes(err?.code) || [400,401,403,404].includes(err?.status))) {
+          if (!stopped && unavailable(err)) {
             // A denied read revokes the old view, even when the document is hidden.
             cursor = null;
             update(null, 'unavailable', reason);
@@ -369,8 +382,9 @@ window.__ModuleLoader__.load({
       } else if(page==='overview') content=h('section',{className:'dk-helm-card'},
         h('h3',{className:'dk-helm-cardtitle'},data.title),
         h('p',{className:'dk-helm-stats'},`${data.counts.members} ${t('count')} · ${data.counts.active} ${t('active')} · #${data.seq}`),
+        (data.currentTask || data.plan?.goal) && h(React.Fragment,null,
+          h('h4',null,t(data.currentTask?'currentTask':'goal')),h('p',null,data.currentTask || data.plan.goal)),
         data.plan&&h(React.Fragment,null,
-          h('h4',null,t('goal')),h('p',null,data.plan.goal),
           h('h4',null,t('tasks')),list(data.plan.tasks,x=>h('li',{key:x.id},x.title,' · ',x.status,x.owner?` · @${x.owner}`:''),t),
           h('h4',null,t('threads')),list(data.plan.threads,x=>h('li',{key:x.id},'#',x.channel,' · ',x.goal),t)));
       else if(page==='members') content=h('section',{className:'dk-helm-card'},
@@ -401,100 +415,72 @@ window.__ModuleLoader__.load({
           content));
     }
     function HelmViewSlot(props){return h(HelmView,{...props,key:props.boardOwner});}
-    // Session-level switch in the model menu. The row exists only for a root;
-    // the read never creates a board, and the write is rejected by the Host for
-    // children. Turning it on later lazily creates the board.
-    async function readMode(sessionId, signal, enabled) {
-      const body = enabled === undefined ? {sessionId} : {sessionId, enabled};
-      const response = await fetch('api/dk-swarm/mode', {method:'POST', headers:{'content-type':'application/json'},
-        body:JSON.stringify(body), signal});
-      if (!response.ok) throw Object.assign(Error(`Swarm mode: HTTP ${response.status}`), {status:response.status});
-      const result = await response.json();
-      if (result?.ok !== true) throw Object.assign(Error(result?.error?.message ?? 'Swarm mode error'), {code:result?.error?.code});
-      return result.value ?? {};
-    }
-    function SwarmMode({sessionId,t,locked=false,reportFailure}) {
-      const [swarm,setSwarm]=React.useState({loaded:false,root:false,enabled:false,busy:false,error:''});
-      const [hover,setHover]=React.useState(false);
-      const mounted=React.useRef(true);
-      const inFlight=React.useRef(null);
-      React.useEffect(()=>{
-        mounted.current=true;
-        const request=new AbortController();
-        readMode(sessionId,request.signal).then(value=>{
-          if (mounted.current) setSwarm({loaded:true,root:value.root===true,enabled:value.enabled===true,busy:false,error:''});
-        }).catch(()=>{
-          // A child, a stale session or a transport error must never add a
-          // model-menu row; the Helm tab remains the explicit diagnostics path.
-          if (mounted.current) setSwarm({loaded:true,root:false,enabled:false,busy:false,error:''});
-        });
-        return ()=>{mounted.current=false;request.abort();inFlight.current?.abort();};
-      },[sessionId]);
-      if (!swarm.loaded||!swarm.root) return null;
-      const pending=swarm.busy;
-      async function toggle(next=!swarm.enabled) {
-        if (pending||locked||typeof next!=='boolean') return;
-        setSwarm({...swarm,busy:true,error:''});
-        inFlight.current?.abort();
-        const request=new AbortController();
-        inFlight.current=request;
+    // The header is resident even when the board is closed. Poll only the status bit,
+    // one read at a time; idle sessions and transient failures use the slower cadence.
+    function watchStatus(sessionId,publish,subscribeCommand) {
+      let stopped=false, urgent=false, hidden=document.hidden, request=null, timer, deadline;
+      const unsubscribe=subscribeCommand(sessionId,()=>{
+        if (stopped || document.hidden || urgent) return;
+        urgent=true;
+        if (!request) { clearTimeout(timer); timer=setTimeout(read,250); }
+      });
+      async function read() {
+        if (stopped || request || document.hidden) return;
+        urgent=false;
+        clearTimeout(timer);
+        request=new AbortController();
+        const {signal}=request;
+        deadline=setTimeout(()=>request.abort(),15000);
+        let running=false;
         try {
-          const value=await readMode(sessionId,request.signal,next);
-          if (mounted.current) setSwarm({loaded:true,root:true,enabled:value.enabled===true,busy:false,error:''});
-        } catch {
-          const message=t('swarmFailed');
-          if (mounted.current) setSwarm({...swarm,busy:false,error:message});
-          if (mounted.current && typeof reportFailure==='function') reportFailure(message);
+          const status=await postSwarm('status',{sessionId},signal);
+          running=!signal.aborted && status?.running===true;
+        } catch (err) {
+          if (unavailable(err)) { if (!stopped) publish(false); stop(); }
         } finally {
-          if (inFlight.current===request) inFlight.current=null;
+          clearTimeout(deadline);
+          request=null;
+          if (!stopped && !document.hidden) {
+            publish(running);
+            timer=setTimeout(read,urgent ? 250 : running ? 3000 : 10000);
+          }
         }
       }
-      const hint=t('swarmHint');
-      const nativeSwitch=primitives?.Switch;
-      const info=primitives?.Tooltip&&primitives?.Button&&primitives?.IconInfoOutlineRegular
-        ? h(primitives.Tooltip,{label:hint,side:'top',delayMs:300,maxWidth:300,portal:true,openOnClick:true},
-            h(primitives.Button,{variant:'ghost',size:'sm','aria-label':hint,
-              style:{position:'relative',zIndex:1,flex:'none',width:20,height:20,minWidth:20,minHeight:20,padding:0,
-                color:'var(--dsw-alias-label-caption)'}},
-              h(primitives.IconInfoOutlineRegular,{size:11,'aria-hidden':'true'})))
-        : h('span',{role:'img','aria-label':hint,title:hint,style:{flex:'none',display:'inline-flex',alignItems:'center',
-            justifyContent:'center',width:12,height:12,border:'1px solid currentColor',borderRadius:'50%',fontSize:8,
-            lineHeight:1,color:'var(--dsw-alias-label-caption)',cursor:'help'}},'i');
-      return h('div',{onMouseEnter:()=>setHover(true),onMouseLeave:()=>setHover(false),
-        style:{position:'relative',display:'flex',alignItems:'center',justifyContent:'space-between',gap:'16px',minHeight:34,
-          padding:'0 8px',borderRadius:'var(--dsw-radius-md)',color:'var(--dsw-alias-label-primary)',fontSize:13,
-          lineHeight:'20px',background:hover?'var(--dsw-alias-interactive-bg-hover)':'transparent',
-          transition:'background 120ms ease'}},
-        h('div',{style:{display:'flex',flexDirection:'column',gap:'2px',minWidth:0}},
-          h('div',{style:{display:'inline-flex',alignItems:'center',gap:'4px',minWidth:0}},
-            h('span',null,t('swarm')),
-            info),
-          swarm.error&&h('small',{role:'alert',style:{fontSize:11,lineHeight:'16px',color:'var(--dsw-alias-state-error-primary)'}},swarm.error)),
-        nativeSwitch
-          ? h(nativeSwitch,{checked:swarm.enabled,disabled:pending||locked,label:t('swarm'),
-              onChange:value=>{if(!pending&&!locked) void toggle(value);}})
-          : h('button',{type:'button',role:'switch','aria-checked':swarm.enabled,'aria-label':t('swarm'),title:hint,
-              disabled:pending||locked,onClick:()=>toggle(),style:{flex:'none',width:34,height:20,padding:0,border:0,borderRadius:10,
-                cursor:pending||locked?'default':'pointer',background:swarm.enabled?'#2f7cf6':'rgba(127,127,127,0.35)',
-                opacity:pending?0.6:locked?0.5:1,transition:'background 120ms ease'}},
-              h('span',{style:{display:'block',width:16,height:16,margin:2,marginLeft:swarm.enabled?16:2,borderRadius:'50%',
-                background:'#fff',boxShadow:'0 1px 2px rgba(0,0,0,0.25)',transition:'margin-left 120ms ease'}})));
+      function onVisibility() {
+        if (hidden===document.hidden) return;
+        hidden=document.hidden;
+        if (hidden) {
+          clearTimeout(timer);
+          request?.abort();
+          publish(false);
+        } else if (request) urgent=true;
+        else void read();
+      }
+      function stop() {
+        if (stopped) return;
+        stopped=true;
+        unsubscribe();clearTimeout(timer);clearTimeout(deadline);request?.abort();
+        document.removeEventListener('visibilitychange',onVisibility);
+      }
+      document.addEventListener('visibilitychange',onVisibility);
+      void read();
+      return stop;
     }
-    // A function component wrapper keeps the slot's hooks inside React's
-    // renderer; the slot registry is handed a component, not the hook body.
-    function SwarmModeSlot(props){return h(SwarmMode,props);}
+    function RunningStatus({sessionId,useSession,t,openBoard,subscribeCommand}) {
+      const root=useSession(s=>s.sessionId===sessionId && s.subagent===null && !s.removed);
+      const [running,setRunning]=React.useState(false);
+      React.useEffect(()=>{
+        if (root) return watchStatus(sessionId,setRunning,subscribeCommand);
+        setRunning(false);
+      },[sessionId,root,subscribeCommand]);
+      return root && running ? h('button',{type:'button',className:'dk-helm-running',title:t('openBoard'),onClick:openBoard},t('running')) : null;
+    }
+    function RunningStatusSlot(props){return h(RunningStatus,{...props,key:props.sessionId});}
     let modelCatalog = async () => { throw Error('model catalog unavailable'); };
     function bindBoard(sessionId) {
-      return {boardOwner:sessionId, modelCatalog, async loadBoard(cursor,signal) {
-        const response = await fetch('api/dk-swarm/liveView', {method:'POST', headers:{'content-type':'application/json'},
-          body:JSON.stringify({sessionId,cursor}), signal});
-        if (!response.ok) throw Object.assign(Error(`Swarm transport: HTTP ${response.status}`), {status:response.status});
-        const result = await response.json();
-        if (result?.ok !== true) throw Object.assign(Error(result?.error?.message ?? 'Swarm transport error'), {code:result?.error?.code});
-        return result.value;
-      }};
+      return {boardOwner:sessionId, modelCatalog, loadBoard:(cursor,signal)=>postSwarm('liveView',{sessionId,cursor},signal)};
     }
-    return {inject:['slots','locale','remote','remote.session'],apply(ctx){
+    return {inject:['slots','locale','remote','remote.session','uiConversation'],apply(ctx){
       ctx.effect(()=>ctx.locale.register(ns,dictionaries)); const t=ctx.locale.bind(ns);
       modelCatalog = () => ctx.remote.session.modelCatalog();
       ctx.effect(()=>{
@@ -503,7 +489,17 @@ window.__ModuleLoader__.load({
         return ()=>style.remove();
       });
       ctx.slots.inject('conversation.view',()=>ctx.slots.register({name:'conversation.view',id:'helm',order:40,locale:ns,label:()=>t('helm'),inject:bindBoard},HelmViewSlot));
-      ctx.slots.inject('conversation.input.model.options',()=>ctx.slots.register({name:'conversation.input.model.options',id:'swarm',locale:ns,inject:sessionId=>({sessionId,t})},SwarmModeSlot));
+      ctx.slots.inject('conversation.session.header.actions',()=>{
+        // Header actions get no selectView prop. Share the declaring header's store
+        // so selection uses the same per-session actions as clicking a native view tab.
+        const store=ctx.slots.entriesOfSlot('conversation.session.header')[0]?.store;
+        if (!store) return;
+        const subscribeCommand=(sessionId,wake)=>ctx.on('command/executed',(id,name,result)=>{
+          if (id===sessionId && name==='swarm' && result.kind==='success') wake();
+        });
+        return ctx.slots.register({name:'conversation.session.header.actions',id:'dk-swarm-running',order:25,locale:ns,store,
+          inject:(sessionId,actions)=>({subscribeCommand,openBoard(){ctx.uiConversation.binding(sessionId).activate('helm');actions.setView('helm');}})},RunningStatusSlot);
+      });
     }};
   },
 });

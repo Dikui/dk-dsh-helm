@@ -14,11 +14,12 @@ const snapshot = (etag='etag-a', fields={}) => ({kind:'snapshot',etag,view:view(
 const delta = (etag,baseEtag,firstSeq,fields) => ({kind:'delta',etag,baseEtag,firstSeq,view:view(fields)});
 const ok = value => ({ok:true,value});
 
-function harness(t,{hidden=false, ignoresAbort=false, primitives=null, catalog=null}={}) {
+function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
   t.mock.timers.enable({apis:['setTimeout']});
   const ui=renderer(), doc=Object.assign(new EventTarget(),{hidden});
   const defs=[], slots=[], disposers=[], calls=[];
-  let pkg, panel;
+  const headerStore={}, navigation=[], events=new Map();
+  let pkg, panel, dictionaries;
   const fetch=(url,opts)=>{
     const {resolve,reject,promise}=Promise.withResolvers();
     if(!ignoresAbort && opts.signal) opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
@@ -28,20 +29,30 @@ function harness(t,{hidden=false, ignoresAbort=false, primitives=null, catalog=n
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load(v){pkg=v;}}},document:doc,fetch,AbortController,setTimeout,clearTimeout});
   assert.equal(pkg.id,'@local/dk-dsh-swarm');
   const mod=pkg.factory(key=>{
-    if(key==='react') return ui.react;
-    if(key==='@deepseek-ai/dsh-client-ui-primitives'&&primitives) return primitives(ui.react);
     assert.equal(key,'react');return ui.react;
   });
   // No remote.commands in this context: polling must never create transcript records.
-  mod.apply({locale:{register(){return ()=>{};},bind(){return k=>k;}},effect(fn){disposers.push(fn());},
+  mod.apply({locale:{register(_,values){dictionaries=values;return ()=>{};},bind(){return k=>k;}},effect(fn){disposers.push(fn());},
+    on(name,fn){events.set(name,fn);return ()=>events.delete(name);},
+    uiConversation:{binding:id=>({activate:view=>navigation.push(['activate',id,view])})},
     sidebarRightTabs:{register(def){defs.push(def);return ()=>defs.pop();}},
     remote:{session:{modelCatalog:async()=>catalog??{ok:false,error:{message:'no catalog'}}}},
-    slots:{inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
+    slots:{entriesOfSlot:name=>name==='conversation.session.header'?[{store:headerStore}]:[],
+      inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
   t.after(()=>{ui.close();disposers.reverse().forEach(fn=>fn?.());assert.equal(defs.length,0);assert.equal(slots.length,0);});
   const tree=()=>ui.render(panel);
   function mount(sessionId='root-A') {
     const [spec,Body]=slots[0];
     panel=Body({...spec.inject(sessionId),t:k=>k});
+    tree();
+  }
+  function mountStatus(sessionId='root-A', subagent=null) {
+    const entry=slots.find(([spec])=>spec.name==='conversation.session.header.actions');
+    assert.ok(entry,'status is in the session header');
+    const [spec,Body]=entry;
+    assert.equal(spec.store, headerStore, 'selection shares the resident header store');
+    const actions={setView:view=>navigation.push(['select',sessionId,view])};
+    panel=Body({sessionId,useSession:select=>select({sessionId,subagent}),t:k=>dictionaries.zh[k],...spec.inject(sessionId,actions)});
     tree();
   }
   const text=()=>ui.text(tree());
@@ -55,7 +66,8 @@ function harness(t,{hidden=false, ignoresAbort=false, primitives=null, catalog=n
   async function respond(body,status=200,index=calls.length-1){
     calls[index].resolve({ok:status>=200&&status<300,status,json:async()=>body});await flush();
   }
-  return {ui,defs,slots,calls,tree,mount,text,click,visible,tick,respond,reply:value=>respond(ok(value))};
+  const command=(id,name='swarm',kind='success')=>events.get('command/executed')?.(id,name,{kind});
+  return {ui,defs,slots,calls,tree,mount,mountStatus,navigation,command,text,click,visible,tick,respond,reply:value=>respond(ok(value))};
 }
 
 test('opening the session board reads immediately; idle registration never calls the host',async t=>{
@@ -78,6 +90,14 @@ test('all four views render the same live snapshot, filter channels and replay t
   assert.equal(h.ui.scan(replay,e=>e.type==='svg').length,1);assert.equal(h.ui.scan(replay,e=>e.type==='li').length,2);
   h.ui.scan(replay,e=>e.type==='input')[0].props.onChange({target:{value:2}});replay=h.ui.render(graph);
   assert.equal(h.ui.scan(replay,e=>e.type==='li').length,1);assert.match(h.ui.text(replay),/lead.*→.*scout/);assert.equal(h.calls.length,1);
+});
+
+test('a reopened board shows this run’s task before any plan; finishing restores the historical goal',async t=>{
+  const h=harness(t);h.mount();const plan={goal:'Last goal',tasks:[],threads:[]};
+  await h.reply(snapshot('a',{currentTask:'First task'}));assert.match(h.text(),/First task/);
+  await h.tick(1500);await h.reply(delta('b','a',null,{currentTask:'Reopened task',plan}));
+  assert.match(h.text(),/Reopened task/);assert.doesNotMatch(h.text(),/First task|Last goal/);
+  await h.tick(1500);await h.reply(delta('c','b',null,{plan,runStatus:'unknown'}));assert.match(h.text(),/Last goal/);assert.doesNotMatch(h.text(),/Reopened task/);
 });
 
 test('an empty board polls in 3s; a live board checks its cursor in 1.5s without updating React on unchanged',async t=>{
@@ -165,6 +185,7 @@ test('access denial or a missing route clears the last view and waits for a manu
 
 test('a malformed view or transport failure is not presented as an empty board',async t=>{
   for(const [name,body] of Object.entries({missingEnvelope:{},invalidEnvelope:{ok:'yes',value:snapshot()},badTag:ok(snapshot('x'.repeat(257))),logicError:{ok:false,error:{message:'offline'}},nullView:ok(snapshot('v',{plan:0})),
+    invalidTask:ok(snapshot('v',{currentTask:{}})),longTask:ok(snapshot('v',{currentTask:'🧭'.repeat(151)})),
     invalidRow:ok(snapshot('v',{messages:[null]})),oversizedView:ok(snapshot('v',{title:'x'.repeat(12000)}))}))await t.test(name,async t=>{
     const h=harness(t);h.mount();await h.respond(body);assert.match(h.text(),/retrying/);assert.doesNotMatch(h.text(),/start|live/);
   });
@@ -205,66 +226,70 @@ test('an invalid response to full recovery backs off without reusing the broken 
   await h.tick(3000);assert.equal(h.calls[3].body.cursor,null);
 });
 
-test('the model menu switch is root-only, lazy and writes the session mode',async t=>{
+// Small/spec: the model picker belongs to the host; Helm contributes no switch.
+test('Helm leaves the model menu alone and keeps its own conversation view',t=>{
   const h=harness(t);
-  const entry=h.slots.find(([spec])=>spec.name==='conversation.input.model.options');
-  assert.ok(entry,'model options slot is registered');
-  const [spec,Body]=entry;
-  const panel=Body({...spec.inject('root-A'),locked:false,reportFailure(){}});
-  h.ui.render(panel);
-  assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,'api/dk-swarm/mode');
-  assert.deepEqual(h.calls[0].body,{sessionId:'root-A'});
-  await h.reply({root:true,exists:false,enabled:false,title:null});
-  let tree=h.ui.render(panel);
-  assert.match(h.ui.text(tree),/swarm/);
-  let toggle=h.ui.scan(tree,e=>e.type==='button'&&e.props.role==='switch')[0];
-  assert.ok(toggle);assert.equal(toggle.props['aria-checked'],false);
-  const clicked=toggle.props.onClick();
-  assert.deepEqual(h.calls[1].body,{sessionId:'root-A',enabled:true});
-  await h.reply({root:true,exists:true,enabled:true,title:'Hive'});
-  await clicked;
-  tree=h.ui.render(panel);
-  toggle=h.ui.scan(tree,e=>e.type==='button'&&e.props.role==='switch')[0];
-  assert.equal(toggle.props['aria-checked'],true);
+  assert.equal(h.slots.some(([spec])=>spec.name==='conversation.input.model.options'),false);
+  assert.ok(h.slots.some(([spec])=>spec.name==='conversation.view'&&spec.id==='helm'));
 });
 
-test('the model menu switch stays hidden for a child or an unreadable session',async t=>{
-  const h=harness(t);
-  const [spec,Body]=h.slots.find(([spec])=>spec.name==='conversation.input.model.options');
-  const panel=Body(spec.inject('child-A'));
-  h.ui.render(panel);
-  await h.respond({ok:false,error:{code:'swarm/forbidden',message:'local only'}},403);
-  assert.equal(h.ui.text(h.ui.render(panel)),'');
+// Small/spec: the header reads only the owner's status; navigation selects the existing Helm view.
+test('an authorized running root displays a localized button that opens its existing Helm tab',async t=>{
+  const h=harness(t);h.mountStatus('A');assert.equal(h.text(),'');
+  const call=h.calls[0];assert.equal(call.url,'api/dk-swarm/status');assert.equal(call.opts.method,'POST');
+  assert.equal(call.opts.headers['content-type'],'application/json');assert.deepEqual(call.body,{sessionId:'A'});
+  await h.reply({running:true});await h.click('Swarm 运行中');
+  assert.deepEqual(h.navigation,[['activate','A','helm'],['select','A','helm']]);assert.equal(h.calls.length,1);
 });
 
-test('the model menu uses the shared switch and info primitives when the host exposes them',async t=>{
-  const native={};
-  const primitives=React=>{
-    const h=React.createElement;
-    native.Switch=({checked,disabled,label,onChange})=>h('button',{type:'button',role:'switch',
-      'aria-checked':checked,disabled,onClick:()=>onChange(!checked)},label);
-    native.Tooltip=({label,children})=>h('span',{'data-native-tooltip':label},children);
-    native.Button=({children,...props})=>h('button',props,children);
-    native.IconInfoOutlineRegular=({size})=>h('span',{'data-native-info':String(size)});
-    return {Switch:native.Switch,Tooltip:native.Tooltip,Button:native.Button,IconInfoOutlineRegular:native.IconInfoOutlineRegular};
-  };
-  const h=harness(t,{primitives});
-  const [spec,Body]=h.slots.find(([spec])=>spec.name==='conversation.input.model.options');
-  const panel=Body({...spec.inject('root-A'),locked:false,reportFailure(){}});
-  h.ui.render(panel);await h.reply({root:true,exists:true,enabled:false,title:'Hive'});
-  let tree=h.ui.render(panel);
-  let toggle=h.ui.scan(tree,e=>e.type===native.Switch)[0];
-  assert.ok(toggle,'the shared Switch is used');
-  assert.equal(toggle.props.checked,false);
-  const icon=h.ui.scan(tree,e=>e.type===native.IconInfoOutlineRegular)[0];
-  assert.ok(icon,'the shared info icon is used');assert.equal(icon.props.size,11);
-  assert.equal(h.ui.scan(tree,e=>e.type===native.Tooltip)[0].props.label,'swarmHint');
-  toggle.props.onChange(true);
-  assert.deepEqual(h.calls[1].body,{sessionId:'root-A',enabled:true});
-  await h.reply({root:true,exists:true,enabled:true,title:'Hive'});await flush();
-  tree=h.ui.render(panel);
-  toggle=h.ui.scan(tree,e=>e.type===native.Switch)[0];
-  assert.equal(toggle.props.checked,true);
+test('a child sends no status requests; an idle root discovers start, then finish leaves the history tab readable',async t=>{
+  const h=harness(t);h.mountStatus('child',{address:{}});await h.tick(60000);
+  assert.equal(h.text(),'');assert.equal(h.calls.length,0);
+  h.mountStatus('A');await h.reply({running:false});assert.equal(h.text(),'');
+  await h.tick(10000);assert.equal(h.calls.length,2);await h.reply({running:true});assert.match(h.text(),/Swarm 运行中/);
+  await h.tick(3000);await h.reply({running:false});assert.equal(h.text(),'');
+  assert.ok(h.calls.every(call=>call.url==='api/dk-swarm/status'));
+  h.mount('A');await h.reply(snapshot('finished',{title:'Finished board'}));assert.match(h.text(),/Finished board/);
+});
+
+test('the status reader sleeps in the background and coalesces wakes and renders into a single read',async t=>{
+  const h=harness(t,{hidden:true});h.mountStatus('A');await h.tick(60000);assert.equal(h.calls.length,0);
+  h.visible(true);h.visible(true);h.mountStatus('A');await h.tick(1000);assert.equal(h.calls.length,1);
+  await h.tick(12000);assert.equal(h.calls.length,1);await h.reply({running:true});assert.match(h.text(),/Swarm 运行中/);
+  h.visible(true);await h.tick(1000);assert.equal(h.calls.length,1,'duplicate visible events do not bypass the cadence');
+  h.visible(false);await h.tick(60000);assert.equal(h.calls.length,1);assert.equal(h.text(),'');
+  h.visible(true);assert.equal(h.calls.length,2);h.visible(false);h.visible(true);await flush();
+  assert.ok(h.calls[1].opts.signal.aborted);await h.tick(250);assert.equal(h.calls.length,3,'wake after cancellation gets a fresh status');
+});
+
+test('owner changes and unmount retire pending status reads even if cancellation is ignored',async t=>{
+  const h=harness(t,{ignoresAbort:true});h.mountStatus('A');await h.reply({running:true});await h.tick(3000);
+  h.mountStatus('B');assert.equal(h.text(),'');assert.ok(h.calls[1].opts.signal.aborted);
+  assert.deepEqual(h.calls[2].body,{sessionId:'B'});await h.respond(ok({running:true}),200,1);assert.equal(h.text(),'');
+  const writes=h.ui.writes;h.ui.close();assert.ok(h.calls[2].opts.signal.aborted);
+  await h.reply({running:true});h.visible(false);h.visible(true);await h.tick(60000);
+  assert.equal(h.ui.writes,writes);assert.equal(h.calls.length,3);
+});
+
+test('an owner denial clears the badge without polling or waking again',async t=>{
+  const h=harness(t);h.mountStatus('A');await h.reply({running:true});await h.tick(3000);
+  await h.respond({ok:false,error:{code:'swarm/forbidden'}},403);assert.equal(h.text(),'');
+  h.visible(false);h.visible(true);await h.tick(180000);assert.equal(h.calls.length,2);
+});
+
+test('only this root’s successful local Swarm commands expedite status; a burst during a read schedules one follow-up',async t=>{
+  const h=harness(t);h.mountStatus('A');await h.reply({running:false});
+  h.command('B');h.command('A','other');h.command('A','swarm','error');await h.tick(1000);assert.equal(h.calls.length,1);
+  h.command('A');h.command('A');await h.tick(500);assert.equal(h.calls.length,2);
+  h.command('A');h.command('A');await h.tick(1000);assert.equal(h.calls.length,2);
+  await h.reply({running:true});await h.tick(500);assert.match(h.text(),/Swarm 运行中/);assert.equal(h.calls.length,3);
+  await h.reply({running:false});assert.equal(h.text(),'');h.ui.close();h.command('A');await h.tick(60000);assert.equal(h.calls.length,3);
+});
+
+test('a hung status read expires; malformed data never restores a badge',async t=>{
+  const h=harness(t);h.mountStatus('A');await h.reply({running:true});await h.tick(3000);
+  await h.tick(15000);assert.ok(h.calls[1].opts.signal.aborted);assert.equal(h.text(),'');
+  await h.tick(10000);assert.equal(h.calls.length,3);await h.reply({running:'true'});assert.equal(h.text(),'');
 });
 
 test('model candidates save the catalog model id, not its display name',async t=>{
