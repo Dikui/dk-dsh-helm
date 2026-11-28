@@ -86,6 +86,17 @@ async function nativeHarness() {
   return { host, state, root, subagents: ctx.subagents, tools, run: rawInput => command.handler({ agent: root, rawInput }) };
 }
 
+test('status gives the owner a retry command after a failed kickoff', async () => {
+  const { state, root, run } = await nativeHarness();
+  await state.startTask(root, 'Check inventory', 'kickoff-1');
+  const ended = await state.act(root.id, root.id, {type:'endTask', status:'failed', messageId:'kickoff-1'});
+  assert.equal(ended.result.ok, true);
+  const status = await run('status');
+  assert.equal(status.kind, 'success');
+  assert.match(status.text, /failed.*\/swarm <task>/i);
+  assert.doesNotMatch(status.text, /Running task:/);
+});
+
 test('documented management verbs and aliases never launch a coordinator turn', async () => {
   let command;
   const launches = [];
