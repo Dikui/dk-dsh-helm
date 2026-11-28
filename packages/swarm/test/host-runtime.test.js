@@ -24,7 +24,8 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
 
   async function boot() {
     const ctx = new Context(), fibers = [], agents = new Map();
-    const root = { id: 'root-1', session: { append() {} }, steers: [], steer(message) { this.steers.push(message); } };
+    const root = { id: 'root-1', session: { append() {} }, steers: [], turns: [],
+      followup(message) { this.turns.push(message); }, steer(message) { this.steers.push(message); } };
     agents.set(root.id, root);
     const children = new Map();
     let resolveParked, resolveWoke;
@@ -42,6 +43,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
         children.set(agent.id, { root });
         childTask = (async () => {
           await gateReady;
+          assert.doesNotMatch(await promptText(agent), /swarm coordinator/i);
           assert.deepEqual(await toolNames(agent), ['post_message', 'read_board', 'swarm_wait']);
           const denied = await invoke(agent, 'swarm', { action: 'status' });
           assert.equal(denied.isError, true);
@@ -69,7 +71,9 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
       async interrupt() {},
     };
     const provide = (key, value) => { ctx.provide(key); ctx.set(key, value); };
-    provide('systemPrompt', { tools() {}, section() {} });
+    const { assembleContextFor } = require('@deepseek-ai/dsh-agent');
+    const promptText = async agent => (await ctx.systemPrompt.assemble(assembleContextFor(agent, signal)))
+      .sections.map(section => section.text).join('\n');
     provide('subagents', subagents);
     provide('workingDirectory', { ensure: async () => process.cwd(), get: () => process.cwd() });
     provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] });
@@ -77,6 +81,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage').default)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage-json'), { root: temp })); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage-domain'), { backend: 'json' })); await tick();
+      fibers.push(ctx.plugin(require('@deepseek-ai/dsh-system-prompt').SystemPrompt)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-commands').CommandRuntime));
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tools').default)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-executor-native'))); await tick();
@@ -102,7 +107,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
       return settled.result;
     };
     return {
-      ctx, root, command, invoke, toolNames, parked,
+      ctx, root, command, invoke, toolNames, promptText, parked,
       async close() { for (const fiber of fibers.reverse()) await fiber.dispose(); },
     };
   }
@@ -117,7 +122,16 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     assert.equal(denied.isError, true);
     assert.equal(denied.error.info.code, 'UNKNOWN_TOOL');
 
-    assert.equal((await command(root, '/swarm init Host Runtime')).kind, 'success');
+    const objective = '核对库存 SKU-XyZ，分别检查输入与输出';
+    const ordinaryPrompt = await runtimeCtx.promptText(root);
+    const launch = await command(root, `/swarm ${objective}`);
+    assert.equal(launch.kind, 'success', launch.text);
+    assert.deepEqual(root.turns.map(turn => [turn.role, turn.content[0].text]), [['user', objective]]);
+    const leadPrompt = await runtimeCtx.promptText(root);
+    assert.notEqual(leadPrompt, ordinaryPrompt, 'the root receives a distinct coordinator role');
+    assert.match(leadPrompt, /coordinat|orchestrat/i);
+    assert.ok(!leadPrompt.includes(objective), 'the user task is not a system instruction');
+    assert.equal(await runtimeCtx.promptText({ id: 'stranger' }), ordinaryPrompt);
     assert.deepEqual(await toolNames(root), ['swarm']);
     // Optional capabilities never turn a missing sandbox/route into shared or inherited dispatch.
     assert.equal((await command(root, '/swarm add blocked --worktree -- do not spawn')).kind, 'error');
@@ -127,7 +141,8 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     assert.equal(wallet.kind, 'success', wallet.text);
     assert.equal(JSON.parse(wallet.text).supported, false);
     const kickoff = postedSeq(await command(root, '/swarm post Kickoff for the team'));
-    assert.equal((await command(root, '/swarm add worker-1 do the task')).kind, 'success');
+    const added = await invoke(root, 'swarm', { action: 'add', name: 'worker-1', prompt: '只读检查 SKU 输入，并报告证据' });
+    assert.equal(added.value.ok, true, JSON.stringify(added.value));
     releaseGate();
     assert.deepEqual(await toolNames(root), ['post_message', 'read_board', 'swarm', 'swarm_delivery', 'swarm_wait']);
     await parked;
@@ -208,6 +223,12 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     assert.deepEqual(read.messages.map(message => message.seq), [failedSeq, retried, replySeq]);
     assert.equal(read.lastReadSeq, replySeq);
     assert.deepEqual((await invoke(root, 'read_board', {})).value.messages, []);
+    assert.match(await runtimeCtx.promptText(root), /coordinat|orchestrat/i);
+    const finished = await command(root, '/swarm finish');
+    assert.equal(finished.kind, 'success', finished.text);
+    assert.equal(await runtimeCtx.promptText(root), ordinaryPrompt);
+    assert.deepEqual(await runtimeCtx.toolNames(root), []);
+    assert.equal(JSON.parse((await command(root, '/swarm view')).text).seq, replySeq);
   } finally {
     if (runtimeCtx) await runtimeCtx.close().catch(() => {});
     if (path.dirname(temp) !== path.resolve(tmpdir()) || !path.basename(temp).startsWith('dk-swarm-host-')) throw Error('unexpected temporary root');
