@@ -135,6 +135,8 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     assert.match(leadPrompt, /coordinat|orchestrat/i);
     assert.ok(!leadPrompt.includes(objective), 'the user task is not a system instruction');
     assert.equal(await runtimeCtx.promptText({ id: 'stranger' }), ordinaryPrompt);
+    const taskView = JSON.parse((await command(root, '/swarm view')).text);
+    assert.ok(JSON.stringify(taskView).includes(objective), 'inspect the requested goal even before any member joins');
     assert.deepEqual(await toolNames(root), ['swarm']);
     // Optional capabilities never turn a missing sandbox/route into shared or inherited dispatch.
     assert.equal((await command(root, '/swarm add blocked --worktree -- do not spawn')).kind, 'error');
