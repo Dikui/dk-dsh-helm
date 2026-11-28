@@ -1,4 +1,5 @@
-const KEY = 'settings:model-options';
+// Per-record storage uses keys as filename stems; keep this outside the swarm_ board namespace.
+const KEY = 'settings-model-options';
 export const MAX_MODEL_OPTIONS = 16;
 
 const PROVIDER = /^[a-z0-9][a-z0-9._@-]{0,63}$/i;
