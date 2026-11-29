@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     };
     Object.assign(dictionaries.en, {
       running:'Swarm running', queued:'Swarm queued', history:'Swarm history', openBoard:'Open the Helm board', currentTask:'Current task',
-      launchReady:'Start a new session, select Swarm in Mode, and send a task with a text brief.',
+      launchReady:'Start a new session, select swarm mode in the Mode menu, and send a task with a text brief.',
       finish:'Finish Swarm', finishConfirm:'Finish this Swarm run?', finishImpact:'This stops teammates and cancels pending dispatches. The board is kept and the lead’s chat is not interrupted.',
       cancel:'Cancel', finishing:'Finishing…', finished:'Swarm finished. The board is kept.', startupFailed:'Swarm did not start. Start a new session in Swarm mode to retry.',
       finishFailed:'Could not finish Swarm.', finishPartial:'Some teammates or pending dispatches could not be stopped. The run is still open. Retry Finish Swarm.',
@@ -29,9 +29,9 @@ window.__ModuleLoader__.load({
     });
     Object.assign(dictionaries.zh, {
       running:'Swarm 运行中', queued:'Swarm 待启动', history:'Swarm 历史', openBoard:'打开 Helm 看板', currentTask:'本轮任务',
-      launchReady:'新建会话，在 Mode 菜单选择 Swarm，然后发送带文字说明的任务。',
+      launchReady:'新建会话，在 Mode 菜单选择 swarm mode，然后发送带文字说明的任务。',
       finish:'结束协作', finishConfirm:'结束本轮 Swarm？', finishImpact:'成员将停止，待派工会取消。黑板会保留，协调者的聊天不会被中断。',
-      cancel:'取消', finishing:'正在结束…', finished:'协作已结束，黑板已保留。', startupFailed:'Swarm 未能启动。请新建会话并选择 Swarm 重试。',
+      cancel:'取消', finishing:'正在结束…', finished:'协作已结束，黑板已保留。', startupFailed:'Swarm 未能启动。请新建会话并选择 swarm mode 重试。',
       finishFailed:'无法结束协作。', finishPartial:'有成员或待派工未能停止，本轮仍未结束。可以重试「结束协作」。',
       followUp:'直接在聊天里补充要求，消息会发给协调者，不会自动广播给成员。',
       modelOptions:'模型候选', options:'模型候选', candidatePool:'候选池',

@@ -5,7 +5,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: swarm
-        name: Swarm
+        name: swarm mode
         description: Send a task to a coordinator that delegates to teammates and reviews their work on the Helm board.
         order: 5
         # Teammates inherit these tools. Dispatch uses the Swarm board instead

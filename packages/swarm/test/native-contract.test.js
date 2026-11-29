@@ -117,7 +117,7 @@ test('legacy slash task input is refused without launching a coordinator turn', 
   for (const rawInput of ['write the report', '-- finish the documentation', 'run task']) {
     const result = await command.handler({ agent: { id: 'lead' }, rawInput });
     assert.equal(result.kind, 'error');
-    assert.match(result.text, /Swarm in the Mode menu/);
+    assert.match(result.text, /swarm mode in the Mode menu/);
   }
 });
 
