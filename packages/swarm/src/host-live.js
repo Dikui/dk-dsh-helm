@@ -1,7 +1,6 @@
 import { BlockList, isIP } from 'node:net';
 import { createLiveReader } from './live-view.js';
-import { asHostError, byteLength, oneLine } from './host-format.js';
-import { DEFAULT_LIMITS } from './board.js';
+import { asHostError, oneLine } from './host-format.js';
 
 // webServer.host is a concrete bind IP, not the caller's Host header. BlockList
 // also recognizes IPv4-mapped loopback addresses without doing a DNS lookup.
@@ -87,45 +86,6 @@ export function registerSwarmLive(host) {
         } catch (error) {
           const { code, message } = asHostError(error);
           return failure(code === 'STALE_RUN' || code === 'BUSY' ? 409 : 500, code, oneLine(message, 200));
-        }
-      },
-    });
-  });
-  // The composer is a user-only opt-in. Resolve the exact Session through
-  // DSH so unopened roots retain the same cold-resume behavior as native Send.
-  host.ctx.inject(['connection', 'webServer', 'sessionController', 'workspaceRegistry'], ctx => {
-    ctx.connection.fetch.register({
-      path: '/api/dk-swarm/launch', methods: ['POST'], requestBody: 'buffered',
-      async fetch(request) {
-        const { peer } = ctx.connection.admit(request);
-        if (!localBrowserOwner(ctx, peer)) return failure(403, 'swarm/forbidden', 'Only the local Host owner can start a Swarm run.');
-        const payload = await readPayload(request);
-        if (!hasSessionId(payload) || Object.keys(payload).length !== 2 || typeof payload.task !== 'string' || !payload.task.trim()) {
-          return failure(400, 'swarm/bad-request', 'A root session and a nonempty task are required.');
-        }
-        if (byteLength(payload.task) > DEFAULT_LIMITS.maxPlanBytes) {
-          return failure(400, 'LIMIT', `Task exceeds ${DEFAULT_LIMITS.maxPlanBytes} bytes.`);
-        }
-        const { sessionId, task } = payload;
-        const archived = () => ctx.workspaceRegistry.archivedSessionIds.includes(sessionId);
-        const archivedFailure = () => failure(409, 'swarm/archived', 'Restore the archived session before starting Swarm.');
-        if (archived()) return archivedFailure();
-        try {
-          const resolved = await ctx.sessionController.resolveAgent(sessionId);
-          request.signal.throwIfAborted();
-          if (archived()) return archivedFailure();
-          if ('error' in resolved) {
-            return failure(resolved.error.code === 'session/not-found' ? 404 : 409,
-              resolved.error.code, oneLine(resolved.error.message, 200));
-          }
-          if (resolved.agent?.id !== sessionId) return failure(409, 'swarm/session-mismatch', 'The resolved session does not match the requested root.');
-          await host.startTask(resolved.agent, task, request.signal);
-          return response({ ok: true, value: { queued: true } });
-        } catch (error) {
-          request.signal.throwIfAborted();
-          const { code, message } = asHostError(error);
-          const status = code === 'FORBIDDEN' ? 403 : code === 'BUSY' || code === 'LIMIT' ? 409 : code === 'INVALID_ARGUMENT' ? 400 : 500;
-          return failure(status, code, oneLine(message, 200));
         }
       },
     });

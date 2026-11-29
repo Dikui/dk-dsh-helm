@@ -21,6 +21,20 @@ import {
   sameModelRoute,
 } from './model-routes.js';
 import { readQuotaAdvisory } from './quota-advisory.js';
+import { DEFAULT_LIMITS } from './board.js';
+
+const SWARM_PRESET_ID = 'swarm';
+
+function taskBrief(message, limit) {
+  if (message?.role !== 'user' || message.source?.kind !== 'user') return null;
+  const text = message.content?.filter(part => part.type === 'text').map(part => part.text).join('\n');
+  if (!text?.trim()) return null;
+  // Bound the persisted summary without changing the actual prompt or its attachments.
+  const bytes = Buffer.from(text);
+  if (bytes.length <= limit) return text;
+  if (limit < 3) return null;
+  return new TextDecoder().decode(bytes.subarray(0, limit - 3), { stream: true }) + '…';
+}
 
 const SPAWN_TIMEOUT_MS = 120_000;
 const RESERVATION_TTL_MS = 120_000;
@@ -107,6 +121,7 @@ export class SwarmHost {
     this.inflightAdds = new Map();
     this.drains = new Map();
     this.startingTasks = new Set();
+    this.nativeClaims = new WeakMap();
     this.otherTurnClaims = new WeakMap();
     // Disposals that could not be confirmed, scoped by root. finish retries
     // these on later calls instead of forgetting a possibly live child.
@@ -158,7 +173,8 @@ export class SwarmHost {
       name: 'swarm.coordinator', order: 600, interpolate: false,
       text: ({ agent }) => {
         const board = agent && this.state.board(agent.id);
-        return !this.disposed && board?.runStatus === 'running' && this.taskRoleAvailable(agent, board) ? COORDINATOR_POLICY : '';
+        const running = board?.runStatus === 'running' && this.taskRoleAvailable(agent, board);
+        return !this.disposed && (running || this.nativeClaims.has(agent) && this.canStartInMode(agent)) ? COORDINATOR_POLICY : '';
       },
     });
     if (typeof off === 'function') this.off.push(off);
@@ -225,11 +241,23 @@ export class SwarmHost {
     on('agent/created', ({ agent }) => this.removeRetiredKickoffs(agent));
     // The loop emits each claimed message synchronously *before* resolving tools
     // and system sections. A next-turn kickoff is the last claim in that batch.
-    on('agent/inbox/claimed', ({ agent, message }) => {
-      const run = this.state.board(agent.id)?.runs?.at(-1);
-      if (!run?.awaitingKickoff || run.status) return;
-      if (message.id === run.messageId) this.otherTurnClaims.delete(agent);
-      else this.otherTurnClaims.set(agent, run.messageId);
+    on('agent/inbox/claimed', ({ agent, message, turn }) => {
+      const board = this.state.board(agent.id);
+      const run = board?.runs?.at(-1);
+      if (run?.awaitingKickoff && !run.status) {
+        if (message.id === run.messageId) this.otherTurnClaims.delete(agent);
+        else this.otherTurnClaims.set(agent, run.messageId);
+      }
+      // Claims arrive before tool and prompt assembly. No board is written
+      // until pre-step accepts the original human message.
+      if (this.canStartInMode(agent) && taskBrief(message, board?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes)) {
+        const claimed = this.nativeClaims.get(agent);
+        if (claimed && claimed.turn === turn) claimed.ids.add(message.id);
+        else this.nativeClaims.set(agent, { turn, ids: new Set([message.id]) });
+      }
+    });
+    on('agent/status', ({ agent, status }) => {
+      if (status !== 'running') this.nativeClaims.delete(agent);
     });
     on('agent/inbox/discarded', ({ agent, message }) => {
       const run = this.state.board(agent.id)?.runs?.at(-1);
@@ -251,13 +279,45 @@ export class SwarmHost {
 
   async failKickoff(rootId, messageId) {
     await this.endTask(rootId, 'failed', messageId);
-    this.log('warn', `task kickoff was not confirmed for ${rootId}; retry from the Swarm composer button`);
+    this.log('warn', `task kickoff was not confirmed for ${rootId}; start a new session in Swarm mode`);
+  }
+
+  canStartInMode(agent) {
+    if (this.disposed || !agent?.session || this.startingTasks.has(agent.id) || this.drains.has(agent.id)) return false;
+    const board = this.state.board(agent.id);
+    if (board?.runs?.length || rootParticipates(board) || this.state.rootAgent(agent.id) !== agent) return false;
+    try {
+      return this.ctx.get?.('agentPresets')?.presetForSession(agent.session) === SWARM_PRESET_ID
+        && this.ctx.subagents.rootOf(agent) === agent;
+    } catch {
+      return false;
+    }
   }
 
   async preStep(payload, next) {
-    let decision = await next();
     const agent = payload?.agent;
+    const claimed = agent && this.nativeClaims.get(agent);
+    if (claimed) this.nativeClaims.delete(agent);
+    let decision = await next();
     if (!agent || this.disposed) return decision;
+    if (claimed && payload.signal?.aborted) return { kind: 'reject' };
+    if (claimed && decision?.kind === 'enter') {
+      const retained = new Set(decision.messages?.map(m => m.id));
+      const message = payload.messages?.find(m => claimed.ids.has(m.id) && retained.has(m.id));
+      const task = taskBrief(message, this.state.board(agent.id)?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes);
+      if (!task || claimed.turn !== payload.turn || !this.canStartInMode(agent)) {
+        // Tool and system prompt were already assembled with the coordinator role.
+        // Do not enter a model step under that role without a bound task.
+        return { kind: 'reject' };
+      }
+      this.startingTasks.add(agent.id);
+      try {
+        await this.state.startTask(agent, task, message.id, { native: true });
+        if (payload.signal?.aborted) await this.endTask(agent.id, 'failed', message.id);
+      } finally {
+        this.startingTasks.delete(agent.id);
+      }
+    }
     const entry = this.state.resolve(agent);
     if (!entry) return decision;
     if (entry.isRoot) {
@@ -689,48 +749,6 @@ export class SwarmHost {
     }
   }
 
-  async startTask(agent, task, signal) {
-    if (!agent || typeof agent.runMaintenance !== 'function' || typeof agent.followup !== 'function') {
-      throw failure('UNAVAILABLE', 'the root agent cannot admit a waking task turn');
-    }
-    if (this.startingTasks.has(agent.id) || this.drains.has(agent.id) || agent.status === 'running') {
-      throw failure('BUSY', 'the root session is busy; wait until idle and retry from the Swarm composer button');
-    }
-    this.startingTasks.add(agent.id);
-    try {
-      await agent.runMaintenance(async maintenanceSignal => {
-        const admission = AbortSignal.any([this.lifecycle.signal, maintenanceSignal, ...(signal ? [signal] : [])]);
-        const check = () => {
-          admission.throwIfAborted();
-          if (agent.inbox?.hasPending) throw failure('BUSY', 'the root already has queued input; wait until idle and retry from the Swarm composer button');
-        };
-        check();
-        const message = deepFreeze({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: task }], source: { kind: 'user' } });
-        await this.state.startTask(agent, task, message.id);
-        try {
-          // While storage was writing, another human input could have arrived.
-          check();
-          // followup splices next-turn synchronously and latches wakeup behind
-          // this maintenance job. CommandResult alone would only go to the UI.
-          agent.followup(message);
-          // Queue acknowledgement is live, not a session durability receipt.
-          // Publish the role/tools before maintenance lets the first turn claim.
-          await this.taskAction(agent.id, { type: 'queueTask', messageId: message.id });
-          admission.throwIfAborted();
-        } catch (error) {
-          try {
-            if (this.state.board(agent.id)?.runs?.at(-1)?.status !== 'failed') {
-              await this.endTask(agent.id, 'failed', message.id);
-            }
-          } finally { agent.inbox?.remove?.(message.id); }
-          throw error;
-        }
-      });
-    } finally {
-      this.startingTasks.delete(agent.id);
-    }
-  }
-
   async taskAction(rootId, action) {
     const { result } = await this.state.act(rootId, rootId, action);
     if (!result.ok) throw failure(result.code, result.message);
@@ -816,6 +834,10 @@ export class SwarmHost {
   taskRoleAvailable(agent, board) {
     const excluded = this.otherTurnClaims.get(agent);
     return !excluded || excluded !== board.runs?.at(-1)?.messageId;
+  }
+
+  canOfferSwarmTool(agent) {
+    return this.canUseSwarmTool(agent) || this.nativeClaims.has(agent) && this.canStartInMode(agent);
   }
 
   canUseSwarmTool(agent) {
@@ -1006,9 +1028,9 @@ export class SwarmHost {
       failed.push(`${sessionId}: dispose unconfirmed: ${message}`);
     }
     if (!failed.length && board?.runStatus === 'running') {
-      const { messageId } = board.runs.at(-1);
-      // A still-pending kickoff must not later execute as an ordinary solo task.
-      this.state.rootAgent(rootId)?.inbox?.remove(messageId);
+      const { messageId, awaitingKickoff } = board.runs.at(-1);
+      // Only a synthetic kickoff from the retired launcher can still be queued.
+      if (awaitingKickoff) this.state.rootAgent(rootId)?.inbox?.remove(messageId);
       await this.endTask(rootId, 'finished', messageId);
     }
     return { killed, failed, cancelled: guards.length };

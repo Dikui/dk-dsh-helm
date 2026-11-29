@@ -138,7 +138,7 @@ export class BoardState {
   }
 
   /** Admit the task and create a board (only if missing) in one durable write. */
-  async startTask(agent, task, messageId) {
+  async startTask(agent, task, messageId, { native = false } = {}) {
     if (!agent || this.rootAgent(agent.id) !== agent || this.ctx.subagents.rootOf(agent) !== agent || this.resolve(agent)?.isRoot === false) {
       throw failure('FORBIDDEN', 'only the live root session can start a swarm task');
     }
@@ -148,7 +148,7 @@ export class BoardState {
       const board = current ?? this.api.newBoard(agent.id, oneLine(task, 120), {
         coordinator: { sessionId: agent.id, name: 'lead' }, now,
       });
-      const { state, result } = this.api.transition(board, agent.id, { type: 'startTask', task, messageId, now });
+      const { state, result } = this.api.transition(board, agent.id, { type: 'startTask', task, messageId, now, native });
       if (!result.ok) throw failure(result.code, result.message);
       return { state };
     });

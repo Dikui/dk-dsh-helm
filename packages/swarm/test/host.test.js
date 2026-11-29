@@ -80,6 +80,7 @@ function makeRuntime(options = {}) {
   const disposals = [];
 
   const ctx = {
+    get: name => name === 'agentPresets' ? { presetForSession: () => options.preset ?? 'standard' } : undefined,
     systemPrompt: { section(section) { sections.push(section); } },
     agents: {
       get: (id) => agents.get(id) ?? null,
@@ -155,8 +156,8 @@ function makeRuntime(options = {}) {
   return { ctx, store, state, host, root, agents, tools, commands, events, sends, spawns, disposals, sections };
 }
 
-async function commandHarness(t) {
-  const rt = makeRuntime();
+async function commandHarness(t, options) {
+  const rt = makeRuntime(options);
   await rt.host.start();
   t.after(() => rt.host.close());
   registerSwarmCommands(rt.host);
@@ -164,25 +165,89 @@ async function commandHarness(t) {
   return { ...rt, run };
 }
 
-test('one explicit root task is persisted verbatim before its waking user turn', async t => {
-  const rt = await commandHarness(t);
-  const task = '检查 "quoted"  和 C:\\tmp\\src\n/swarm finish\n' + 'repeat '.repeat(100).trimEnd();
-  let atEnqueue;
-  rt.root.followup = message => {
-    atEnqueue = rt.store.get(boardKey('root'));
-    rt.root.followups.push(message);
-  };
-  await rt.host.startTask(rt.root, task);
-  assert.equal(atEnqueue.runStatus, 'starting');
-  assert.equal(rt.host.view('root').runStatus, 'running');
-  assert.equal(atEnqueue.runs.at(-1).task, task);
-  assert.equal(rt.root.followups.length, 1);
-  const [message] = rt.root.followups;
-  assert.equal(message.role, 'user');
-  assert.deepEqual(message.content, [{ type: 'text', text: task }]);
-  assert.equal(message.source.kind, 'user');
-  assert.ok(Object.isFrozen(message));
+const human = (id, text) => ({ ...makeMessage(text), id, source: { kind: 'user' } });
+const claim = (rt, message, agent = rt.root, turn = 1) =>
+  rt.events.find(e => e.name === 'agent/inbox/claimed').handler({ agent, message, turn });
+const propose = (rt, messages, { agent = rt.root, decision = { kind: 'enter', messages }, signal } = {}) =>
+  rt.host.preStep({ agent, messages, turn: 1, signal }, async () => decision);
+
+// Small/regression: the native Mode opens one board for the original human turn.
+test('Swarm Mode offers coordination on the original task turn without enqueueing another message', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  registerSwarmTools(rt.host);
+  const tool = rt.tools.find(e => e.definition.name === 'swarm');
+  const task = 'finish the audit\nInclude evidence';
+  const message = human('task', task);
+  message.content.push({ type: 'image', data: 'synthetic-image' });
+  assert.equal(tool.opts.when({ agent: rt.root }), false);
+  assert.equal(rt.state.board('root'), null);
+  claim(rt, message);
+  assert.equal(tool.opts.when({ agent: rt.root }), true);
+  assert.match(rt.sections[0].text({ agent: rt.root }), /coordinator/);
+  assert.equal(rt.state.board('root'), null, 'the claim alone does not create a board');
+  assert.deepEqual((await propose(rt, [message])).messages, [message]);
+  const board = rt.state.board('root');
+  assert.equal(board.runStatus, 'running');
+  assert.equal(board.runs[0].messageId, message.id);
+  assert.equal(board.runs[0].task, task);
+  assert.equal(rt.root.followups.length, 0);
+  assert.equal(rt.host.canUseSwarmTool(rt.root), true);
 });
+
+test('Swarm Mode never launches from another preset, a worker or a synthetic notice', async t => {
+  const ordinary = await commandHarness(t);
+  const swarm = await commandHarness(t, { preset: 'swarm' });
+  const child = fakeAgent('child');
+  swarm.agents.set(child.id, child);
+  for (const [rt, agent, message] of [[ordinary, ordinary.root, human('ordinary','hello')],
+    [swarm, child, human('worker', 'hello')], [swarm, swarm.root, makeMessage('notice')],
+    [swarm, swarm.root, human('empty', ' ')]] ) {
+    claim(rt, message, agent);
+    assert.equal(rt.host.canOfferSwarmTool(agent), false);
+    await propose(rt, [message], { agent });
+    assert.deepEqual(rt.state.roots(), []);
+  }
+});
+
+test('a removed, rejected or canceled human message never starts a Swarm board', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const message = human('original', 'do work');
+  for (const opts of [{ decision: { kind: 'enter', messages: [human('replacement', 'different work')] } },
+    { decision: { kind: 'reject' } }, { signal: AbortSignal.abort() }]) {
+    claim(rt, message);
+    const decision = await propose(rt, [message], opts);
+    assert.equal(decision.kind, 'reject');
+    assert.equal(rt.state.board('root'), null);
+    assert.equal(rt.host.canOfferSwarmTool(rt.root), false);
+  }
+});
+
+test('finishing a native Swarm run keeps history and later messages stay ordinary', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const message = human('task', 'initial brief');
+  claim(rt, message);
+  await propose(rt, [message]);
+  const followup = human('followup', 'new detail');
+  claim(rt, followup);
+  assert.deepEqual((await propose(rt, [followup])).messages, [followup]);
+  await rt.host.finish(rt.root.id);
+  const later = human('later', 'now explain the results');
+  claim(rt, later);
+  assert.equal(rt.host.canOfferSwarmTool(rt.root), false);
+  assert.deepEqual((await propose(rt, [later])).messages, [later]);
+  assert.equal(rt.state.board('root').runStatus, 'finished');
+  assert.deepEqual(rt.state.board('root').runs.map(run => run.messageId), [message.id]);
+});
+
+// Build boards persisted by 0.0.13 without running the removed launcher.
+async function legacyKickoff(rt, task, snapshots) {
+  const message = human(`task-${randomUUID()}`, task);
+  await rt.state.startTask(rt.root, task, message.id);
+  if (snapshots) snapshots.starting = rt.store.get(boardKey(rt.root.id));
+  const { result } = await rt.state.act(rt.root.id, rt.root.id, { type: 'queueTask', messageId: message.id });
+  assert.equal(result.ok, true);
+  return message;
+}
 
 const enterStep = (rt, messages) => rt.host.preStep({ agent: rt.root, messages }, async () => ({ kind: 'enter', messages }));
 
@@ -199,126 +264,56 @@ async function reopen(t, board, pending = []) {
   return rt;
 }
 
-test('restart before followup or kickoff receipt fails only the interrupted run, never resends', async t => {
+test('installing the Mode on an old profile retires only an unconfirmed synthetic kickoff', async t => {
   const rt = await commandHarness(t);
-  let beforeFollowup;
-  rt.root.followup = message => {
-    beforeFollowup = rt.store.get(boardKey('root'));
-    rt.root.followups.push(message);
-  };
-  await rt.host.startTask(rt.root, 'same text');
-  const [kickoff] = rt.root.followups;
-  const ordinary = { ...kickoff, id: 'human-input' };
-  for (const [snapshot, pending] of [[beforeFollowup, []], [rt.store.get(boardKey('root')), [kickoff, ordinary]]]) {
+  const snapshots = {};
+  const kickoff = await legacyKickoff(rt, 'same text', snapshots);
+  const ordinary = human('human-input', 'same text');
+  for (const snapshot of [snapshots.starting, rt.store.get(boardKey('root'))]) {
+    const pending = [kickoff, ordinary];
     const restored = await reopen(t, snapshot, pending);
     assert.equal(restored.state.board('root').runStatus, 'failed');
-    assert.ok(!pending.some(m => m.id === kickoff.id));
-    if (snapshot !== beforeFollowup) assert.deepEqual(pending, [ordinary]);
+    assert.deepEqual(pending, [ordinary]);
     assert.deepEqual(restored.root.followups, []);
-    // A persisted splice can reappear after a cold root is hydrated. Even
-    // a previously claimed kickoff must not reach the model as plain chat.
     assert.deepEqual((await enterStep(restored, [ordinary, kickoff])).messages, [ordinary]);
-    pending.length = 0; // human's own turn was claimed
-    await restored.host.startTask(restored.root, 'retry explicitly');
-    assert.equal(restored.root.followups.length, 1);
   }
 });
 
-test('only the accepted kickoff survives restart as running (including older running boards)', async t => {
+test('an accepted legacy kickoff survives restart without replaying as chat', async t => {
   const rt = await commandHarness(t);
-  await rt.host.startTask(rt.root, 'team task');
-  const [kickoff] = rt.root.followups;
+  const kickoff = await legacyKickoff(rt, 'team task');
   const alice = await addAlice(rt);
-  const ordinary = { ...kickoff, id: 'not-kickoff' };
-  await rt.host.preStep({ agent: rt.root, messages: [kickoff] }, async () => ({ kind: 'reject' }));
-  await enterStep(rt, [ordinary]);
-  assert.notEqual(rt.host.view('root').runStatus, 'running', 'ordinary input cannot inherit a missing kickoff');
-  assert.deepEqual((await enterStep(rt, [kickoff])).messages, [], 'retired task cannot execute later');
-  await rt.host.startTask(rt.root, 'accepted retry');
-  assert.deepEqual((await enterStep(rt, [rt.root.followups.at(-1)])).messages, [rt.root.followups.at(-1)]);
+  await enterStep(rt, [kickoff]);
   const confirmed = rt.store.get(boardKey('root'));
-  assert.equal(confirmed.runStatus, 'running');
   for (const snapshot of [confirmed, { ...confirmed, runs: [{ task: 'pre-upgrade', messageId: 'older' }] }]) {
     const restored = await reopen(t, snapshot);
     assert.equal(restored.host.view('root').runStatus, 'running');
     assert.equal(restored.state.member('root', alice.sessionId).status, 'active');
-    // The inbox checkpoint can precede the board's confirmation write: a
-    // previously accepted kickoff must not run twice on journal replay.
-    if (snapshot === confirmed) {
-      const replay = await enterStep(restored, [ordinary, rt.root.followups.at(-1)]);
-      assert.deepEqual(replay.messages, [ordinary]);
-    }
-    assert.deepEqual(restored.root.followups, []);
-    await assert.rejects(restored.host.startTask(restored.root, 'duplicate'), /running/);
+    const ordinary = human('human-input', 'followup');
+    if (snapshot === confirmed) assert.deepEqual((await enterStep(restored, [ordinary, kickoff])).messages, [ordinary]);
   }
 });
 
-test('a canceled kickoff cannot lend its coordinator role to an unrelated claim', async t => {
+test('a canceled legacy kickoff cannot lend its coordinator role to an unrelated claim', async t => {
   const rt = await commandHarness(t);
-  await rt.host.startTask(rt.root, 'same task text');
-  const [kickoff] = rt.root.followups;
-  const ordinary = { ...kickoff, id: 'human' };
-  const claim = rt.events.find(e => e.name === 'agent/inbox/claimed').handler;
-  // rc.5 emits claimed synchronously, before it resolves tools and assembles the prompt.
-  claim({ agent: rt.root, message: ordinary, turn: 1 });
+  await legacyKickoff(rt, 'same task text');
+  const ordinary = human('human-input', 'same task text');
+  claim(rt, ordinary);
   assert.equal(rt.host.canUseSwarmTool(rt.root), false);
   assert.equal(rt.sections[0].text({agent: rt.root}), '');
   assert.deepEqual((await enterStep(rt, [ordinary])).messages, [ordinary]);
   assert.equal(rt.state.board('root').runStatus, 'failed');
 });
 
-test('discarding or aborting an unconfirmed kickoff leaves the live root retryable', async t => {
+test('discarding or aborting an unconfirmed legacy kickoff marks it failed', async t => {
   const rt = await commandHarness(t);
   const discarded = rt.events.find(e => e.name === 'agent/inbox/discarded').handler;
-  await rt.host.startTask(rt.root, 'cancel before claim');
-  await discarded({ agent: rt.root, message: rt.root.followups.at(-1) });
+  let kickoff = await legacyKickoff(rt, 'cancel before claim');
+  await discarded({ agent: rt.root, message: kickoff });
   assert.equal(rt.state.board('root').runStatus, 'failed');
-  await rt.host.startTask(rt.root, 'cancel after claim');
-  const messages = [rt.root.followups.at(-1)];
-  await rt.host.preStep({ agent: rt.root, messages, signal: AbortSignal.abort() }, async () => ({kind:'enter', messages}));
+  kickoff = await legacyKickoff(rt, 'cancel after claim');
+  await propose(rt, [kickoff], { signal: AbortSignal.abort() });
   assert.equal(rt.state.board('root').runStatus, 'failed');
-});
-
-test('first step can take over before task admission unwinds maintenance', async t => {
-  const rt = await commandHarness(t);
-  rt.root.runMaintenance = async job => {
-    await job(new AbortController().signal);
-    assert.equal(rt.host.canUseSwarmTool(rt.root), true);
-    assert.match(rt.sections[0].text({agent: rt.root}), /coordinator/);
-    await enterStep(rt, rt.root.followups);
-  };
-  await rt.host.startTask(rt.root, 'immediate wake');
-  const restored = await reopen(t, rt.store.get(boardKey('root')));
-  assert.equal(restored.state.board('root').runStatus, 'running');
-});
-
-test('busy or queued roots and non-roots cannot capture a different turn', async t => {
-  const rt = await commandHarness(t);
-  rt.root.status = 'running';
-  await assert.rejects(rt.host.startTask(rt.root, 'do not interrupt'), { code: 'BUSY' });
-  rt.root.status = 'idle';
-  rt.root.inbox = { hasPending: true };
-  await assert.rejects(rt.host.startTask(rt.root, 'do not jump the queue'), { code: 'BUSY' });
-  const child = fakeAgent('child');
-  rt.agents.set(child.id, child);
-  await assert.rejects(rt.host.startTask(child, 'do not promote me'), { code: 'FORBIDDEN' });
-  assert.deepEqual(rt.state.roots(), []);
-  assert.deepEqual(rt.root.followups, []);
-});
-
-test('queue failure is not a running task; a literal management verb can be retried', async t => {
-  const rt = await commandHarness(t);
-  const original = rt.root.followup;
-  rt.root.followup = () => { throw Error('queue unavailable'); };
-  await assert.rejects(rt.host.startTask(rt.root, '审查模块'), /queue unavailable/);
-  assert.equal(rt.store.get(boardKey('root')).runStatus, 'failed');
-  rt.root.followup = original;
-  const task = 'finish "today"\nadd these features';
-  await rt.host.startTask(rt.root, task);
-  assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['审查模块', task]);
-  assert.equal(rt.root.followups[0].content[0].text, task);
-  await assert.rejects(rt.host.startTask(rt.root, 'cannot replace this run'), { code: 'BUSY' });
-  assert.equal(rt.root.followups.length, 1);
 });
 
 async function setup(options = {}) {
@@ -655,22 +650,23 @@ test('pre-step and turn-stopping derive reminders from a real post to a working 
 
 test('reminders prepared by a previous run cannot cross finish and relaunch', async t => {
   const rt = await commandHarness(t);
-  await rt.host.startTask(rt.root, 'first task');
-  await enterStep(rt, rt.root.followups);
+  const kickoff = await legacyKickoff(rt, 'first task');
+  await enterStep(rt, [kickoff]);
   const alice = await addAlice(rt);
   await rt.host.post('root', alice.sessionId, 'please check @lead');
   const started = deferred(), release = deferred();
   let count = 0;
   rt.host.makeMessage = async (...args) => {
-    if (++count === 2) started.resolve();
-    await release.promise;
+    const invocation = ++count;
+    if (invocation === 2) started.resolve();
+    if (invocation <= 2) await release.promise;
     return makeMessage(...args);
   };
   const preStep = enterStep(rt, []);
   const stopping = rt.host.turnStopping({ agent: rt.root });
   await started.promise;
   await rt.host.finish('root');
-  await rt.host.startTask(rt.root, 'second task');
+  await enterStep(rt, [await legacyKickoff(rt, 'second task')]);
   const before = rt.root.steers.length;
   release.resolve();
   assert.deepEqual((await preStep).messages, []);
@@ -692,7 +688,7 @@ test('only a requested running root receives persistent coordination policy', as
   const alice = await addAlice(rt);
   assert.equal(rt.host.canUseSwarmTool(rt.root), true, 'a live legacy team keeps its tools');
   assert.equal(policy(rt.root), '', 'legacy team is not a task coordinator');
-  await rt.host.startTask(rt.root, 'TASK_CONTENT_UNTRUSTED');
+  await enterStep(rt, [await legacyKickoff(rt, 'TASK_CONTENT_UNTRUSTED')]);
   for (let i = 0; i < 2; i++) {
     const text = policy(rt.root);
     assert.match(text, /ownership/i);
@@ -709,14 +705,14 @@ test('only a requested running root receives persistent coordination policy', as
   assert.equal(rt.state.board('root').runStatus, 'finished');
   assert.equal(rt.state.board('root').members[alice.sessionId].status, 'killed');
   assert.equal((await rt.run('status')).kind, 'success', 'history is still accessible');
-  await rt.host.startTask(rt.root, 'new task');
+  await enterStep(rt, [await legacyKickoff(rt, 'new task')]);
   assert.match(policy(rt.root), /named worker/i);
   assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['TASK_CONTENT_UNTRUSTED', 'new task']);
 });
 
 test('a tool resolved before finish cannot dispatch after finish; manual commands still work', async t => {
   const rt = await commandHarness(t);
-  await rt.host.startTask(rt.root, 'exercise late tools');
+  await enterStep(rt, [await legacyKickoff(rt, 'exercise late tools')]);
   registerSwarmTools(rt.host);
   const tool = rt.tools.find(e => e.definition.name === 'swarm');
   assert.equal(tool.opts.when({agent:rt.root}), true);
@@ -1234,7 +1230,7 @@ test('commands cover view, done and explicit channel membership', async (t) => {
 
 test('finish reports a partial kill instead of claiming success', async (t) => {
   const rt = await setup();
-  await rt.host.startTask(rt.root, 'audit two components');
+  await enterStep(rt, [await legacyKickoff(rt, 'audit two components')]);
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   const bob = await addAlice(rt, { name: 'bob' });
@@ -1654,9 +1650,9 @@ test('a local message factory matches the dsh UserMessage data shape', () => {
 // Small/spec: browser confirmation cannot finish a replacement run on the same root.
 test('finish rejects a stale run selector without stopping the replacement run', async t => {
   const rt = await commandHarness(t);
-  await rt.host.startTask(rt.root, 'first brief');
+  await enterStep(rt, [await legacyKickoff(rt, 'first brief')]);
   assert.deepEqual((await rt.host.finish(rt.root.id, { runNumber: 1 })).failed, []);
-  await rt.host.startTask(rt.root, 'second brief');
+  await enterStep(rt, [await legacyKickoff(rt, 'second brief')]);
   await assert.rejects(rt.host.finish(rt.root.id, { runNumber: 1 }), { code:'STALE_RUN' });
   const board=rt.state.board(rt.root.id);
   assert.equal(board.runStatus,'running');
@@ -1667,8 +1663,8 @@ test('finish of a pending kickoff removes only that turn, not other queued input
   const rt = await commandHarness(t);
   const pending = new Map();
   rt.root.inbox = { get hasPending() { return pending.size > 0; }, remove: id => pending.delete(id) };
-  rt.root.followup = m => pending.set(m.id, m);
-  await rt.host.startTask(rt.root, 'pending task');
+  const kickoff = await legacyKickoff(rt, 'pending task');
+  pending.set(kickoff.id, kickoff);
   pending.set('other', { id:'other' });
   assert.equal((await rt.run('finish')).kind, 'success');
   assert.deepEqual([...pending.keys()], ['other']);

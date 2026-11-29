@@ -31,6 +31,7 @@ import { assignDelivery, submitDelivery, reviewDelivery, visibleDeliveries } fro
 
 import { configureBoardClock, ackBoardAlert } from './board-clock.js';
 import { externalRequest } from './external-requests.js';
+import { rootParticipates } from './coordinator.js';
 
 export const VERSION = 1;
 
@@ -1756,14 +1757,15 @@ export function transition(board, actorSessionId, action) {
     case 'startTask': {
       if (actor?.sessionId !== draft.rootId || actor.role !== 'coordinator') outcome = fail(ERRORS.FORBIDDEN, 'root coordinator only');
       else if (['starting', 'running'].includes(draft.runStatus)) outcome = fail(ERRORS.BUSY, 'a task is running; use /swarm finish before starting another');
+      else if (action.native && (draft.runs?.length || rootParticipates(draft))) outcome = fail(ERRORS.BUSY, 'this session already has a swarm; start a new Swarm session');
       else if (typeof action.task !== 'string' || !action.task.trim() || !isValidSessionId(action.messageId)) outcome = fail(ERRORS.INVALID_ARGUMENT, 'a nonempty task and message id are required');
       else if (byteLength(action.task) > draft.limits.maxPlanBytes) outcome = fail(ERRORS.LIMIT, `task exceeds ${draft.limits.maxPlanBytes} bytes`);
       else {
         const runs = draft.runs ??= [];
-        runs.push({ task: action.task, messageId: action.messageId, startedAt: now, awaitingKickoff: true });
+        runs.push({ task: action.task, messageId: action.messageId, startedAt: now, ...(!action.native && { awaitingKickoff: true }) });
         if (byteLength(JSON.stringify(runs)) > draft.limits.maxBoardBytes) outcome = fail(ERRORS.LIMIT, 'task history is full; start in a new root session');
         else {
-          draft.runStatus = 'starting';
+          draft.runStatus = action.native ? 'running' : 'starting';
           outcome = ok();
         }
       }

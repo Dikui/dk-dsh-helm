@@ -9,11 +9,9 @@ window.__ModuleLoader__.load({
     };
     Object.assign(dictionaries.en, {
       running:'Swarm running', queued:'Swarm queued', history:'Swarm history', openBoard:'Open the Helm board', currentTask:'Current task',
-      launch:'Use Swarm for the next message', launchHint:'Send a text task to start Swarm. Click Swarm again to cancel.',
-      launchBlocked:'The draft is busy or already has a command.', launchBusy:'Wait for the lead to become idle before starting Swarm.', launchTextOnly:'Swarm startup takes task text only. Remove attachments and references or send a regular message.',
-      launchUseButton:'Use the Swarm button by the composer instead of typing /swarm-run.', launchEmpty:'Enter a task to start Swarm.', launchFailed:'Could not start Swarm.', launchReady:'Select Swarm by the composer, then send a task. If you are in a teammate session, return to the root first.',
+      launchReady:'Start a new session, select Swarm in Mode, and send a task with a text brief.',
       finish:'Finish Swarm', finishConfirm:'Finish this Swarm run?', finishImpact:'This stops teammates and cancels pending dispatches. The board is kept and the lead’s chat is not interrupted.',
-      cancel:'Cancel', finishing:'Finishing…', finished:'Swarm finished. The board is kept.', startupFailed:'Swarm did not start. You can retry from the root composer.',
+      cancel:'Cancel', finishing:'Finishing…', finished:'Swarm finished. The board is kept.', startupFailed:'Swarm did not start. Start a new session in Swarm mode to retry.',
       finishFailed:'Could not finish Swarm.', finishPartial:'Some teammates or pending dispatches could not be stopped. The run is still open. Retry Finish Swarm.',
       followUp:'Send a regular chat message to update the lead. It is not automatically broadcast to teammates.',
       modelOptions:'Model candidates', options:'Model candidates', candidatePool:'Candidate pool',
@@ -31,11 +29,9 @@ window.__ModuleLoader__.load({
     });
     Object.assign(dictionaries.zh, {
       running:'Swarm 运行中', queued:'Swarm 待启动', history:'Swarm 历史', openBoard:'打开 Helm 看板', currentTask:'本轮任务',
-      launch:'用 Swarm 执行下一条消息', launchHint:'发送文字任务以启动 Swarm。再次点击 Swarm 可取消。',
-      launchBlocked:'草稿正在发送，或已有其他命令。', launchBusy:'请在协调者空闲后启动 Swarm。', launchTextOnly:'Swarm 启动只接收文字任务。请移除附件和引用，或改用普通消息发送。',
-      launchUseButton:'请点击输入框旁的 Swarm 按钮，不要手动输入 /swarm-run。', launchEmpty:'请输入要交给 Swarm 的任务。', launchFailed:'无法启动 Swarm。', launchReady:'在输入框旁选择 Swarm，然后发送任务。如果当前在成员会话，请先切回根会话。',
+      launchReady:'新建会话，在 Mode 菜单选择 Swarm，然后发送带文字说明的任务。',
       finish:'结束协作', finishConfirm:'结束本轮 Swarm？', finishImpact:'成员将停止，待派工会取消。黑板会保留，协调者的聊天不会被中断。',
-      cancel:'取消', finishing:'正在结束…', finished:'协作已结束，黑板已保留。', startupFailed:'Swarm 未能启动，可从根会话输入框重试。',
+      cancel:'取消', finishing:'正在结束…', finished:'协作已结束，黑板已保留。', startupFailed:'Swarm 未能启动。请新建会话并选择 Swarm 重试。',
       finishFailed:'无法结束协作。', finishPartial:'有成员或待派工未能停止，本轮仍未结束。可以重试「结束协作」。',
       followUp:'直接在聊天里补充要求，消息会发给协调者，不会自动广播给成员。',
       modelOptions:'模型候选', options:'模型候选', candidatePool:'候选池',
@@ -53,13 +49,9 @@ window.__ModuleLoader__.load({
     });
     const helmCss = `
 .dk-helm-shell{container:dk-helm-pane / inline-size;height:100%;min-height:0}
-.dk-helm-launch{appearance:none;display:inline-flex;align-items:center;gap:4px;flex:none;padding:4px 6px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
-.dk-helm-launch:hover,.dk-helm-launch[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-selected,rgba(47,124,246,.14))}
-.dk-helm-launch:disabled{opacity:.5;cursor:default}
 .dk-helm-run-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
 .dk-helm-dialog{box-sizing:border-box;max-width:min(420px,calc(100% - 24px));padding:20px;border:1px solid var(--dsw-alias-border-secondary,#aaa);border-radius:12px;background:var(--dsw-alias-bg-elevated,Canvas);color:var(--dsw-alias-label-primary,CanvasText)}
 .dk-helm-dialog::backdrop{background:rgb(0 0 0/.38)}
-@container (max-width:560px){.dk-helm-launch span{display:none}}
 .dk-helm{display:flex;height:100%;min-height:0;background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,inherit);overflow-wrap:anywhere}
 .dk-helm-running{appearance:none;white-space:nowrap;color:var(--dsw-alias-state-success-primary,#1f8a4c);background:transparent;border:1px solid currentColor;border-radius:999px;font:inherit;font-size:12px;line-height:18px;padding:2px 9px;cursor:pointer}
 .dk-helm-running:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
@@ -495,71 +487,6 @@ window.__ModuleLoader__.load({
             h('button',{type:'button',className:'dk-helm-btn',onClick:finishConfirmed},t('finish')))));
     }
     function HelmViewSlot(props){return h(HelmView,{...props,key:props.boardOwner});}
-    const launchName='swarm-run', launchSpelling='/'+launchName;
-    function createLaunch(ctx,t,wakeStatus) {
-      const input=actx=>ctx.conversation.input.for(actx);
-      const claimFor=sessionId=>({
-        name:launchName, token:`${launchSpelling} `, hint:t('launchHint'), attachments:false,
-        async submit(args,actx) {
-          const draft=input(actx).state.getSnapshot();
-          if (draft.attachmentIds.length || draft.occurrences.length) return {kind:'error',text:t('launchTextOnly')};
-          if (!args.trim()) return {kind:'error',text:t('launchEmpty')};
-          try {
-            const result=await postSwarm('launch',{sessionId,task:args});
-            if (result?.queued!==true) throw Error(t('launchFailed'));
-            return {kind:'success'};
-          } catch (error) {
-            return {kind:'error',text:error?.message || t('launchFailed')};
-          } finally {
-            // A lost reply can leave a task queued; show actual Host state, never resend.
-            wakeStatus(sessionId);
-          }
-        },
-      });
-      // Recover a persisted claim from editor metadata. Plain slash text must
-      // never launch, even while a saved draft is still resolving its chip.
-      ctx.effect(()=>ctx.inputTriggers.registerSource({
-        trigger:'/', name:'dk-swarm-run', async candidates(){return [];}, onPick(){},
-        async matchClaim({sessionId},spelling){if (spelling===launchSpelling) return claimFor(sessionId);},
-        async matchEnter(_,line){
-          if (line.split(/\s/,1)[0]===launchSpelling) throw Error(t('launchUseButton'));
-        },
-      }));
-      return sessionId=>({sessionId,toggleLaunch(){
-        const actx=ctx.sessions.scope(sessionId);
-        if (!actx) return;
-        const composer=input(actx), state=composer.state.getSnapshot();
-        const armed=state.claim?.name===launchName;
-        const span={start:0,end:0,draftRev:state.draftRev};
-        let applied;
-        if (state.phase==='claimed' && armed) {
-          // The command chip occupies one detect coordinate. The following
-          // separator may have been part of the original draft; leave it alone.
-          applied=actx.bail(actx,'slash/input-consume-token',{guard:{kind:'span',span:{...span,end:1}}});
-        } else if (state.phase==='plain' && !state.claim && !state.attachmentIds.length && !state.occurrences.length) {
-          applied=actx.bail(actx,'slash/input-begin-command',{claim:claimFor(sessionId),span});
-        }
-        if (applied===true) composer.focus();
-        else composer.notify('error',t(state.attachmentIds.length || state.occurrences.length?'launchTextOnly':'launchBlocked'));
-      }});
-    }
-    function LaunchButton({sessionId,useSession,useInput,useAccess,t,toggleLaunch}) {
-      const root=useSession(s=>s.sessionId===sessionId && s.subagent===null && !s.removed);
-      const running=useSession(s=>s.running);
-      const canSend=useAccess('session/prompt')!==false;
-      const state=useInput(s=>s);
-      if (!root || !canSend || !state) return null;
-      const armed=state.claim?.name===launchName;
-      const textOnly=state.attachmentIds.length || state.occurrences.length;
-      const editable=state.phase==='plain' || (state.phase==='claimed' && armed);
-      const disabled=!editable || (!armed && (running || Boolean(state.claim) || Boolean(textOnly)));
-      return h('button',{type:'button',className:'dk-helm-launch','aria-label':t('launch'),'aria-pressed':armed,
-        disabled,title:t(armed?'launchHint':textOnly?'launchTextOnly':running?'launchBusy':editable?'launch':'launchBlocked'),onClick:toggleLaunch},
-        h('svg',{viewBox:'0 0 20 20',width:16,height:16,fill:'none',stroke:'currentColor',strokeWidth:1.5,'aria-hidden':true},
-          h('path',{d:'M10 5v5m0 0-5 5m5-5 5 5'}),
-          [[10,4],[4,16],[16,16]].map(([cx,cy])=>h('circle',{key:cx,cx,cy,r:2.5,fill:'var(--dsw-alias-bg-base,Canvas)'}))),
-        h('span',null,t('swarm')));
-    }
     // The header is resident even when the board is closed. Poll only summary state,
     // one read at a time; idle sessions and transient failures use the slower cadence.
     function watchStatus(sessionId,publish,subscribeCommand) {
@@ -622,7 +549,7 @@ window.__ModuleLoader__.load({
       return root && status ? h('button',{type:'button',className:status==='history'?'dk-helm-btn':'dk-helm-running',title:t('openBoard'),onClick:openBoard},t(status)) : null;
     }
     function RunningStatusSlot(props){return h(RunningStatus,{...props,key:props.sessionId});}
-    return {inject:['slots','locale','remote','remote.session','uiConversation','conversation','sessions','inputTriggers'],apply(ctx){
+    return {inject:['slots','locale','remote','remote.session','uiConversation'],apply(ctx){
       ctx.effect(()=>ctx.locale.register(ns,dictionaries)); const t=ctx.locale.bind(ns);
       const statusWakes=new Map();
       const wakeStatus=id=>statusWakes.get(id)?.();
@@ -633,7 +560,6 @@ window.__ModuleLoader__.load({
         });
         return ()=>{if (statusWakes.get(sessionId)===wake) statusWakes.delete(sessionId);unsub();};
       };
-      const bindLaunch=createLaunch(ctx,t,wakeStatus);
       const modelCatalog=()=>ctx.remote.session.modelCatalog();
       function bindBoard(sessionId) {
         return {boardOwner:sessionId, modelCatalog, loadBoard:(cursor,signal)=>postSwarm('liveView',{sessionId,cursor},signal),
@@ -648,7 +574,6 @@ window.__ModuleLoader__.load({
         return ()=>style.remove();
       });
       ctx.slots.inject('conversation.view',()=>ctx.slots.register({name:'conversation.view',id:'helm',order:40,locale:ns,label:()=>t('helm'),inject:bindBoard},HelmViewSlot));
-      ctx.slots.inject('conversation.input.left',()=>ctx.slots.register({name:'conversation.input.left',id:'dk-swarm-launch',order:45,locale:ns,inject:bindLaunch},LaunchButton));
       ctx.slots.inject('conversation.session.header.actions',()=>{
         // Header actions get no selectView prop. Share the declaring header's store
         // so selection uses the same per-session actions as clicking a native view tab.

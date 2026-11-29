@@ -7,7 +7,7 @@ import { coordinationCommand, coordinationHelp } from './coordination-commands.j
 const USAGE = [
   'Swarm — a shared board for a lead session and native teammates.',
   '',
-  'To start a task, select Swarm by the root session composer and send the brief.',
+  'To start a task, open a new session, select Swarm in the Mode menu and send the brief.',
   'Slash commands below manage the board and teammates; they do not start a run.',
   '/swarm init [title]                 Create a board for manual management (does not start a task)',
   '/swarm add <name> [flags] <task>    Spawn a teammate (alias: start)',
@@ -111,7 +111,7 @@ export function registerSwarmCommands(host) {
           return { kind: 'success', text: USAGE };
         }
         if (!MANAGEMENT.has(verb)) {
-          return { kind: 'error', text: 'To start a Swarm task, use the Swarm button by the root session composer. For management commands, use /swarm help.' };
+          return { kind: 'error', text: 'To start a Swarm task, select Swarm in the Mode menu of a new session. For management commands, use /swarm help.' };
         }
         const words = splitWords(text.slice(head.length));
 
@@ -131,7 +131,7 @@ export function registerSwarmCommands(host) {
 
         let entry = host.state.resolve(agent);
         if (!entry) {
-          throw failure('NOT_MEMBER', 'no swarm here; use the Swarm button by the idle root session composer');
+          throw failure('NOT_MEMBER', 'no swarm here; select Swarm in the Mode menu of a new session');
         }
 
         const coordination = await coordinationCommand(host, invocation, verb, words);

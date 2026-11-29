@@ -19,10 +19,7 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
   const ui=renderer(), doc=Object.assign(new EventTarget(),{hidden});
   const defs=[], slots=[], disposers=[], calls=[];
   const headerStore={}, navigation=[], events=new Map();
-  let pkg, panel, dictionaries, triggerSource, draft;
-  const edits=[], notices=[];
-  const composer={state:{getSnapshot:()=>draft},focus(){},notify(...args){notices.push(args);}};
-  const scope=id=>({id,bail(self,event,value){edits.push({id:self.id,event,value});return true;}});
+  let pkg, panel, dictionaries;
   const fetch=(url,opts)=>{
     const {resolve,reject,promise}=Promise.withResolvers();
     if(!ignoresAbort && opts.signal) opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
@@ -34,14 +31,11 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
   const mod=pkg.factory(key=>{
     assert.equal(key,'react');return ui.react;
   });
-  // Fake the native editor's scoped CAS events, not the Swarm claim.
   mod.apply({locale:{register(_,values){dictionaries=values;return ()=>{};},bind(){return k=>k;}},effect(fn){disposers.push(fn());},
     on(name,fn){events.set(name,fn);return ()=>events.delete(name);},
     uiConversation:{binding:id=>({activate:view=>navigation.push(['activate',id,view])})},
     sidebarRightTabs:{register(def){defs.push(def);return ()=>defs.pop();}},
     remote:{session:{modelCatalog:async()=>catalog??{ok:false,error:{message:'no catalog'}}}},
-    conversation:{input:{for:()=>composer}},sessions:{scope},
-    inputTriggers:{registerSource(value){triggerSource=value;return ()=>{triggerSource=null;};}},
     slots:{entriesOfSlot:name=>name==='conversation.session.header'?[{store:headerStore}]:[],
       inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
   t.after(()=>{ui.close();disposers.reverse().forEach(fn=>fn?.());assert.equal(defs.length,0);assert.equal(slots.length,0);});
@@ -60,13 +54,6 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     panel=Body({sessionId,useSession:select=>select({sessionId,subagent}),t:k=>dictionaries.zh[k],...spec.inject(sessionId,actions)});
     tree();
   }
-  function mountLaunch({sessionId='root-A',subagent=null,allowed=true,running=false,...state}={}) {
-    const [spec,Body]=slots.find(([spec])=>spec.name==='conversation.input.left');
-    draft={phase:'plain',draft:'',draftRev:1,attachmentIds:[],occurrences:[],...state};
-    panel=ui.react.createElement(Body,{...spec.inject(sessionId),t:k=>k,useAccess:()=>allowed,
-      useSession:select=>select({sessionId,subagent,running}),useInput:select=>select(draft)});
-    return tree();
-  }
   const text=()=>ui.text(tree());
   const click=name=>{
     const button=ui.scan(tree(),e=>e.type==='button'&&ui.text(e)===name)[0];
@@ -79,9 +66,7 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     calls[index].resolve({ok:status>=200&&status<300,status,json:async()=>body});await flush();
   }
   const command=(id,name='swarm',kind='success')=>events.get('command/executed')?.(id,name,{kind});
-  return {ui,defs,slots,calls,tree,mount,mountStatus,mountLaunch,navigation,command,text,click,visible,tick,respond,
-    edits,notices,restore:(id,token)=>triggerSource.matchClaim({sessionId:id},token),
-    enter:(id,line)=>triggerSource.matchEnter({sessionId:id},line),scope,reply:value=>respond(ok(value))};
+  return {ui,defs,slots,calls,tree,mount,mountStatus,navigation,command,text,click,visible,tick,respond,reply:value=>respond(ok(value))};
 }
 
 test('opening the session board reads immediately; idle registration never calls the host',async t=>{
@@ -307,74 +292,10 @@ test('a hung or malformed poll does not erase the last known history entry',asyn
   await h.tick(10000);assert.equal(h.calls.length,3);await h.reply({running:'true'});assert.match(h.text(),/Swarm 历史/);
 });
 
-// Small/spec: approved next-message launch and run management, through native slots.
-test('arming Swarm edits only the chosen composer and never dispatches before Send',async t=>{
+// Small/regression: Swarm lives in the native Mode roster, not beside it.
+test('Swarm registers no separate composer launch button',async t=>{
   const h=harness(t);
-  assert.equal(h.mountLaunch({subagent:{}}),null);
-  assert.equal(h.mountLaunch({allowed:false}),null);
-  assert.equal(h.mountLaunch({phase:'claimed',claim:{name:'goal'}}).props.disabled,true);
-  assert.equal(h.mountLaunch({attachmentIds:['one']}).props.disabled,true);
-  const button=h.mountLaunch({sessionId:'A',draft:'  finish the audit',draftRev:7});
-  assert.equal(button.props['aria-pressed'],false);
-  button.props.onClick();
-  assert.equal(h.calls.length,0);
-  const [{id,event,value:{claim,span}}]=h.edits;
-  assert.equal(id,'A');assert.equal(event,'slash/input-begin-command');
-  assert.deepEqual({...span},{start:0,end:0,draftRev:7});
-  const armed=h.mountLaunch({sessionId:'A',phase:'claimed',claim,draftRev:8});
-  assert.equal(armed.props['aria-pressed'],true);
-  armed.props.onClick();
-  assert.equal(h.edits[1].event,'slash/input-consume-token');
-  assert.deepEqual({...h.edits[1].value.guard.span},{start:0,end:1,draftRev:8});
-  assert.equal(h.calls.length,0);
-});
-
-test('restored Swarm drafts submit literal task prose only to the current session',async t=>{
-  const h=harness(t);
-  const pick=h.mountLaunch({sessionId:'old'});pick.props.onClick();
-  const token=h.edits[0].value.claim.token.trimEnd();
-  h.mountLaunch({sessionId:'new'});
-  const restored=await h.restore('new',token);
-  const submit=restored.submit('finish this report\nstatus notes',h.scope('new'));
-  assert.equal(h.calls[0].url,'api/dk-swarm/launch');
-  assert.deepEqual(h.calls[0].body,{sessionId:'new',task:'finish this report\nstatus notes'});
-  await h.reply({queued:true});
-  assert.equal((await submit).kind,'success');
-  assert.equal(await h.enter('new','ordinary follow-up'),undefined);
-  assert.equal(await h.enter('new','/swarm status'),undefined);
-});
-
-test('typing the internal draft marker neither arms Swarm nor dispatches a task',async t=>{
-  const h=harness(t);
-  assert.equal(h.mountLaunch({draft:'/swarm-run finish the audit'}).props['aria-pressed'],false);
-  await assert.rejects(h.enter('A','/swarm-run finish the audit'),/launchUseButton/);
-  assert.equal(h.calls.length,0);
-});
-
-test('blank or structured tasks never dispatch; Host refusal settles as a draft-preserving error',async t=>{
-  const h=harness(t);
-  const claim=await h.restore('A','/swarm-run');
-  for(const state of [{attachmentIds:['file']},{occurrences:[{}]}]) {
-    h.mountLaunch({sessionId:'A',...state});
-    assert.equal((await claim.submit('task',h.scope('A'))).text,'launchTextOnly');
-  }
-  h.mountLaunch({sessionId:'A'});
-  assert.equal((await claim.submit('   ',h.scope('A'))).text,'launchEmpty');
-  assert.equal(h.calls.length,0);
-  const submit=claim.submit('task',h.scope('A'));
-  await h.respond({ok:false,error:{code:'BUSY',message:'root is busy'}},409);
-  assert.deepEqual({...await submit},{kind:'error',text:'root is busy'});
-});
-
-test('a lost launch response keeps the draft and never automatically resends the task',async t=>{
-  const h=harness(t);
-  h.mountLaunch({sessionId:'A'});
-  const claim=await h.restore('A','/swarm-run');
-  const submit=claim.submit('task',h.scope('A'));
-  h.calls[0].reject(Error('connection lost'));
-  assert.equal((await submit).kind,'error');
-  await h.tick(60000);
-  assert.equal(h.calls.length,1);
+  assert.equal(h.slots.some(([slot])=>slot.name.startsWith('conversation.input.')),false);
 });
 
 test('finish confirms the selected run, reports partial failure, and keeps the completed board',async t=>{
