@@ -172,8 +172,7 @@ test('one explicit root task is persisted verbatim before its waking user turn',
     atEnqueue = rt.store.get(boardKey('root'));
     rt.root.followups.push(message);
   };
-  const result = await rt.run(` ${task}`);
-  assert.equal(result.kind, 'success', result.text);
+  await rt.host.startTask(rt.root, task);
   assert.equal(atEnqueue.runStatus, 'starting');
   assert.equal(rt.host.view('root').runStatus, 'running');
   assert.equal(atEnqueue.runs.at(-1).task, task);
@@ -207,7 +206,7 @@ test('restart before followup or kickoff receipt fails only the interrupted run,
     beforeFollowup = rt.store.get(boardKey('root'));
     rt.root.followups.push(message);
   };
-  assert.equal((await rt.run('same text')).kind, 'success');
+  await rt.host.startTask(rt.root, 'same text');
   const [kickoff] = rt.root.followups;
   const ordinary = { ...kickoff, id: 'human-input' };
   for (const [snapshot, pending] of [[beforeFollowup, []], [rt.store.get(boardKey('root')), [kickoff, ordinary]]]) {
@@ -227,7 +226,7 @@ test('restart before followup or kickoff receipt fails only the interrupted run,
 
 test('only the accepted kickoff survives restart as running (including older running boards)', async t => {
   const rt = await commandHarness(t);
-  assert.equal((await rt.run('team task')).kind, 'success');
+  await rt.host.startTask(rt.root, 'team task');
   const [kickoff] = rt.root.followups;
   const alice = await addAlice(rt);
   const ordinary = { ...kickoff, id: 'not-kickoff' };
@@ -235,7 +234,7 @@ test('only the accepted kickoff survives restart as running (including older run
   await enterStep(rt, [ordinary]);
   assert.notEqual(rt.host.view('root').runStatus, 'running', 'ordinary input cannot inherit a missing kickoff');
   assert.deepEqual((await enterStep(rt, [kickoff])).messages, [], 'retired task cannot execute later');
-  assert.equal((await rt.run('accepted retry')).kind, 'success');
+  await rt.host.startTask(rt.root, 'accepted retry');
   assert.deepEqual((await enterStep(rt, [rt.root.followups.at(-1)])).messages, [rt.root.followups.at(-1)]);
   const confirmed = rt.store.get(boardKey('root'));
   assert.equal(confirmed.runStatus, 'running');
@@ -280,7 +279,7 @@ test('discarding or aborting an unconfirmed kickoff leaves the live root retryab
   assert.equal(rt.state.board('root').runStatus, 'failed');
 });
 
-test('first step can take over before the launching command unwinds maintenance', async t => {
+test('first step can take over before task admission unwinds maintenance', async t => {
   const rt = await commandHarness(t);
   rt.root.runMaintenance = async job => {
     await job(new AbortController().signal);
@@ -288,7 +287,7 @@ test('first step can take over before the launching command unwinds maintenance'
     assert.match(rt.sections[0].text({agent: rt.root}), /coordinator/);
     await enterStep(rt, rt.root.followups);
   };
-  assert.equal((await rt.run('immediate wake')).kind, 'success');
+  await rt.host.startTask(rt.root, 'immediate wake');
   const restored = await reopen(t, rt.store.get(boardKey('root')));
   assert.equal(restored.state.board('root').runStatus, 'running');
 });
@@ -296,13 +295,13 @@ test('first step can take over before the launching command unwinds maintenance'
 test('busy or queued roots and non-roots cannot capture a different turn', async t => {
   const rt = await commandHarness(t);
   rt.root.status = 'running';
-  assert.equal((await rt.run('do not interrupt')).kind, 'error');
+  await assert.rejects(rt.host.startTask(rt.root, 'do not interrupt'), { code: 'BUSY' });
   rt.root.status = 'idle';
   rt.root.inbox = { hasPending: true };
-  assert.equal((await rt.run('do not jump the queue')).kind, 'error');
+  await assert.rejects(rt.host.startTask(rt.root, 'do not jump the queue'), { code: 'BUSY' });
   const child = fakeAgent('child');
   rt.agents.set(child.id, child);
-  assert.equal((await rt.run('do not promote me', child)).kind, 'error');
+  await assert.rejects(rt.host.startTask(child, 'do not promote me'), { code: 'FORBIDDEN' });
   assert.deepEqual(rt.state.roots(), []);
   assert.deepEqual(rt.root.followups, []);
 });
@@ -311,15 +310,14 @@ test('queue failure is not a running task; a literal management verb can be retr
   const rt = await commandHarness(t);
   const original = rt.root.followup;
   rt.root.followup = () => { throw Error('queue unavailable'); };
-  assert.match((await rt.run('审查模块')).text, /queue unavailable/);
+  await assert.rejects(rt.host.startTask(rt.root, '审查模块'), /queue unavailable/);
   assert.equal(rt.store.get(boardKey('root')).runStatus, 'failed');
   rt.root.followup = original;
   const task = 'finish "today"\nadd these features';
-  const result = await rt.run(`-- ${task}`);
-  assert.equal(result.kind, 'success', result.text);
+  await rt.host.startTask(rt.root, task);
   assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['审查模块', task]);
   assert.equal(rt.root.followups[0].content[0].text, task);
-  assert.equal((await rt.run('cannot replace this run')).kind, 'error');
+  await assert.rejects(rt.host.startTask(rt.root, 'cannot replace this run'), { code: 'BUSY' });
   assert.equal(rt.root.followups.length, 1);
 });
 
@@ -694,7 +692,7 @@ test('only a requested running root receives persistent coordination policy', as
   const alice = await addAlice(rt);
   assert.equal(rt.host.canUseSwarmTool(rt.root), true, 'a live legacy team keeps its tools');
   assert.equal(policy(rt.root), '', 'legacy team is not a task coordinator');
-  assert.equal((await rt.run('TASK_CONTENT_UNTRUSTED')).kind, 'success');
+  await rt.host.startTask(rt.root, 'TASK_CONTENT_UNTRUSTED');
   for (let i = 0; i < 2; i++) {
     const text = policy(rt.root);
     assert.match(text, /ownership/i);
@@ -711,14 +709,14 @@ test('only a requested running root receives persistent coordination policy', as
   assert.equal(rt.state.board('root').runStatus, 'finished');
   assert.equal(rt.state.board('root').members[alice.sessionId].status, 'killed');
   assert.equal((await rt.run('status')).kind, 'success', 'history is still accessible');
-  assert.equal((await rt.run('new task')).kind, 'success');
+  await rt.host.startTask(rt.root, 'new task');
   assert.match(policy(rt.root), /named worker/i);
   assert.deepEqual(rt.state.board('root').runs.map(r => r.task), ['TASK_CONTENT_UNTRUSTED', 'new task']);
 });
 
 test('a tool resolved before finish cannot dispatch after finish; manual commands still work', async t => {
   const rt = await commandHarness(t);
-  assert.equal((await rt.run('exercise late tools')).kind, 'success');
+  await rt.host.startTask(rt.root, 'exercise late tools');
   registerSwarmTools(rt.host);
   const tool = rt.tools.find(e => e.definition.name === 'swarm');
   assert.equal(tool.opts.when({agent:rt.root}), true);
@@ -1653,12 +1651,24 @@ test('a local message factory matches the dsh UserMessage data shape', () => {
   assert.equal(formatStatus({ title: 'x', seq: 0, plan: null, counts: { members: 1, active: 0 }, members: [], messages: [] }), 'Swarm "x" — seq 0\nMembers: 1 (0 active workers)');
 });
 
+// Small/spec: browser confirmation cannot finish a replacement run on the same root.
+test('finish rejects a stale run selector without stopping the replacement run', async t => {
+  const rt = await commandHarness(t);
+  await rt.host.startTask(rt.root, 'first brief');
+  assert.deepEqual((await rt.host.finish(rt.root.id, { runNumber: 1 })).failed, []);
+  await rt.host.startTask(rt.root, 'second brief');
+  await assert.rejects(rt.host.finish(rt.root.id, { runNumber: 1 }), { code:'STALE_RUN' });
+  const board=rt.state.board(rt.root.id);
+  assert.equal(board.runStatus,'running');
+  assert.equal(board.runs.at(-1).task,'second brief');
+});
+
 test('finish of a pending kickoff removes only that turn, not other queued input', async t => {
   const rt = await commandHarness(t);
   const pending = new Map();
   rt.root.inbox = { get hasPending() { return pending.size > 0; }, remove: id => pending.delete(id) };
   rt.root.followup = m => pending.set(m.id, m);
-  assert.equal((await rt.run('pending task')).kind, 'success');
+  await rt.host.startTask(rt.root, 'pending task');
   pending.set('other', { id:'other' });
   assert.equal((await rt.run('finish')).kind, 'success');
   assert.deepEqual([...pending.keys()], ['other']);

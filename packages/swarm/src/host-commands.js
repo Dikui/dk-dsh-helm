@@ -7,8 +7,8 @@ import { coordinationCommand, coordinationHelp } from './coordination-commands.j
 const USAGE = [
   'Swarm — a shared board for a lead session and native teammates.',
   '',
-  '/swarm <task>                       Start this root as the coordinator; dispatch begins in its next turn',
-  '/swarm -- <literal task>            Start a task even if its first word is a management command',
+  'To start a task, select Swarm by the root session composer and send the brief.',
+  'Slash commands below manage the board and teammates; they do not start a run.',
   '/swarm init [title]                 Create a board for manual management (does not start a task)',
   '/swarm add <name> [flags] <task>    Spawn a teammate (alias: start)',
   '  flags: --role worker|monitor  --channel <name>  --wake mentions|anything',
@@ -89,40 +89,31 @@ function commandError(prefix, error) {
 }
 
 const MANAGEMENT = new Set([
-  'help', '-h', '--help', 'init', 'status', 'view', 'add', 'start', 'quota', 'merge', 'goal',
+  'init', 'status', 'view', 'add', 'start', 'quota', 'merge', 'goal',
   'post', 'pause', 'resume', 'kill', 'finish', 'done', 'channel', 'reconcile',
   'assign', 'deliveries', 'submit', 'review', 'clock', 'probe', 'external',
 ]);
-
-// CommandRuntime passes only the suffix. Inspect the literal first word before
-// applying management quoting rules; task prose is never re-parsed as a command.
-function parseCommand(rawInput) {
-  const text = (rawInput ?? '').trimStart();
-  const head = /^\S+/.exec(text)?.[0] ?? '';
-  if (!head) return { verb: 'help' };
-  if (head === '--') return { task: text.slice(2).trimStart() };
-  const verb = head.toLowerCase();
-  return MANAGEMENT.has(verb) ? { verb, words: splitWords(text.slice(head.length)) } : { task: text };
-}
 
 export function registerSwarmCommands(host) {
   host.ctx.commands.register({
     definitionId: '@local/dk-dsh-swarm.commands',
     name: 'swarm',
-    description: 'Create and coordinate a Swarm: board, native teammates, posts and a read-only JSON view.',
-    input: { hint: '<task> | -- <literal task> | status | finish | help' },
+    description: 'Manage the Swarm board, teammates, posts and deliveries.',
+    input: { hint: 'status | finish | help' },
     async handler(invocation) {
       const { agent, rawInput, signal } = invocation;
       try {
         signal?.throwIfAborted?.();
-        const { verb, words, task } = parseCommand(rawInput);
-        if (task !== undefined) {
-          await host.startTask(agent, task, signal);
-          return { kind: 'success', text: 'Swarm task saved and queued for the root coordinator.' };
-        }
-        if (verb === 'help' || verb === '' || verb === '-h' || verb === '--help') {
+        const text = (rawInput ?? '').trimStart();
+        const head = /^\S+/.exec(text)?.[0] ?? '';
+        const verb = head.toLowerCase();
+        if (!verb || verb === 'help' || verb === '-h' || verb === '--help') {
           return { kind: 'success', text: USAGE };
         }
+        if (!MANAGEMENT.has(verb)) {
+          return { kind: 'error', text: 'To start a Swarm task, use the Swarm button by the root session composer. For management commands, use /swarm help.' };
+        }
+        const words = splitWords(text.slice(head.length));
 
         if (verb === 'init') {
           const entry = host.state.resolve(agent);
@@ -140,7 +131,7 @@ export function registerSwarmCommands(host) {
 
         let entry = host.state.resolve(agent);
         if (!entry) {
-          throw failure('NOT_MEMBER', 'no swarm here; start one with /swarm <task> on an idle root session');
+          throw failure('NOT_MEMBER', 'no swarm here; use the Swarm button by the idle root session composer');
         }
 
         const coordination = await coordinationCommand(host, invocation, verb, words);

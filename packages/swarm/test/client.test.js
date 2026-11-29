@@ -19,7 +19,10 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
   const ui=renderer(), doc=Object.assign(new EventTarget(),{hidden});
   const defs=[], slots=[], disposers=[], calls=[];
   const headerStore={}, navigation=[], events=new Map();
-  let pkg, panel, dictionaries;
+  let pkg, panel, dictionaries, triggerSource, draft;
+  const edits=[], notices=[];
+  const composer={state:{getSnapshot:()=>draft},focus(){},notify(...args){notices.push(args);}};
+  const scope=id=>({id,bail(self,event,value){edits.push({id:self.id,event,value});return true;}});
   const fetch=(url,opts)=>{
     const {resolve,reject,promise}=Promise.withResolvers();
     if(!ignoresAbort && opts.signal) opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
@@ -31,12 +34,14 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
   const mod=pkg.factory(key=>{
     assert.equal(key,'react');return ui.react;
   });
-  // No remote.commands in this context: polling must never create transcript records.
+  // Fake the native editor's scoped CAS events, not the Swarm claim.
   mod.apply({locale:{register(_,values){dictionaries=values;return ()=>{};},bind(){return k=>k;}},effect(fn){disposers.push(fn());},
     on(name,fn){events.set(name,fn);return ()=>events.delete(name);},
     uiConversation:{binding:id=>({activate:view=>navigation.push(['activate',id,view])})},
     sidebarRightTabs:{register(def){defs.push(def);return ()=>defs.pop();}},
     remote:{session:{modelCatalog:async()=>catalog??{ok:false,error:{message:'no catalog'}}}},
+    conversation:{input:{for:()=>composer}},sessions:{scope},
+    inputTriggers:{registerSource(value){triggerSource=value;return ()=>{triggerSource=null;};}},
     slots:{entriesOfSlot:name=>name==='conversation.session.header'?[{store:headerStore}]:[],
       inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
   t.after(()=>{ui.close();disposers.reverse().forEach(fn=>fn?.());assert.equal(defs.length,0);assert.equal(slots.length,0);});
@@ -55,6 +60,13 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     panel=Body({sessionId,useSession:select=>select({sessionId,subagent}),t:k=>dictionaries.zh[k],...spec.inject(sessionId,actions)});
     tree();
   }
+  function mountLaunch({sessionId='root-A',subagent=null,allowed=true,running=false,...state}={}) {
+    const [spec,Body]=slots.find(([spec])=>spec.name==='conversation.input.left');
+    draft={phase:'plain',draft:'',draftRev:1,attachmentIds:[],occurrences:[],...state};
+    panel=ui.react.createElement(Body,{...spec.inject(sessionId),t:k=>k,useAccess:()=>allowed,
+      useSession:select=>select({sessionId,subagent,running}),useInput:select=>select(draft)});
+    return tree();
+  }
   const text=()=>ui.text(tree());
   const click=name=>{
     const button=ui.scan(tree(),e=>e.type==='button'&&ui.text(e)===name)[0];
@@ -67,7 +79,9 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     calls[index].resolve({ok:status>=200&&status<300,status,json:async()=>body});await flush();
   }
   const command=(id,name='swarm',kind='success')=>events.get('command/executed')?.(id,name,{kind});
-  return {ui,defs,slots,calls,tree,mount,mountStatus,navigation,command,text,click,visible,tick,respond,reply:value=>respond(ok(value))};
+  return {ui,defs,slots,calls,tree,mount,mountStatus,mountLaunch,navigation,command,text,click,visible,tick,respond,
+    edits,notices,restore:(id,token)=>triggerSource.matchClaim({sessionId:id},token),
+    enter:(id,line)=>triggerSource.matchEnter({sessionId:id},line),scope,reply:value=>respond(ok(value))};
 }
 
 test('opening the session board reads immediately; idle registration never calls the host',async t=>{
@@ -75,7 +89,7 @@ test('opening the session board reads immediately; idle registration never calls
   assert.equal(h.defs.length,0);assert.equal(h.calls.length,0);
   h.mount(); assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,'api/dk-swarm/liveView');
   assert.equal(h.calls[0].opts.method,'POST');assert.equal(h.calls[0].opts.headers['content-type'],'application/json');
-  assert.deepEqual(h.calls[0].body,{sessionId:'root-A',cursor:null});assert.match(h.text(),/loading/);assert.doesNotMatch(h.text(),/start/);
+  assert.deepEqual(h.calls[0].body,{sessionId:'root-A',cursor:null});assert.match(h.text(),/loading/);assert.doesNotMatch(h.text(),/launchReady/);
   await h.reply(snapshot());assert.match(h.text(),/live.*Hive/);
 });
 
@@ -97,16 +111,16 @@ test('a reopened board shows this run’s task before any plan; finishing restor
   await h.reply(snapshot('a',{currentTask:'First task'}));assert.match(h.text(),/First task/);
   await h.tick(1500);await h.reply(delta('b','a',null,{currentTask:'Reopened task',plan}));
   assert.match(h.text(),/Reopened task/);assert.doesNotMatch(h.text(),/First task|Last goal/);
-  await h.tick(1500);await h.reply(delta('c','b',null,{plan,runStatus:'unknown'}));assert.match(h.text(),/Last goal/);assert.doesNotMatch(h.text(),/Reopened task/);
+  await h.tick(1500);await h.reply(delta('c','b',null,{plan,runStatus:'finished'}));assert.match(h.text(),/Last goal/);assert.doesNotMatch(h.text(),/Reopened task/);
 });
 
 test('an empty board polls in 3s; a live board checks its cursor in 1.5s without updating React on unchanged',async t=>{
-  const h=harness(t);h.mount();await h.reply({kind:'empty'});assert.match(h.text(),/start/);
+  const h=harness(t);h.mount();await h.reply({kind:'empty'});assert.match(h.text(),/launchReady/);
   await h.tick(2999);assert.equal(h.calls.length,1);await h.tick(1);assert.equal(h.calls[1].body.cursor,null);
   await h.reply(snapshot());const writes=h.ui.writes;await h.tick(1499);assert.equal(h.calls.length,2);
   await h.tick(1);assert.deepEqual(h.calls[2].body.cursor,{etag:'etag-a',since:3});
   await h.reply({kind:'unchanged',etag:'etag-a'});assert.equal(h.ui.writes,writes);
-  await h.tick(1500);await h.reply({kind:'empty'});assert.doesNotMatch(h.text(),/Hive/);assert.match(h.text(),/start/);
+  await h.tick(1500);await h.reply({kind:'empty'});assert.doesNotMatch(h.text(),/Hive/);assert.match(h.text(),/launchReady/);
   await h.tick(3000);assert.equal(h.calls[4].body.cursor,null);
 });
 
@@ -247,7 +261,8 @@ test('a child sends no status requests; an idle root discovers start, then finis
   assert.equal(h.text(),'');assert.equal(h.calls.length,0);
   h.mountStatus('A');await h.reply({running:false});assert.equal(h.text(),'');
   await h.tick(10000);assert.equal(h.calls.length,2);await h.reply({running:true});assert.match(h.text(),/Swarm 运行中/);
-  await h.tick(3000);await h.reply({running:false});assert.equal(h.text(),'');
+  await h.tick(3000);await h.reply({running:false,hasBoard:true});await h.click('Swarm 历史');
+  assert.deepEqual(h.navigation,[['activate','A','helm'],['select','A','helm']]);
   assert.ok(h.calls.every(call=>call.url==='api/dk-swarm/status'));
   h.mount('A');await h.reply(snapshot('finished',{title:'Finished board'}));assert.match(h.text(),/Finished board/);
 });
@@ -286,10 +301,107 @@ test('only this root’s successful local Swarm commands expedite status; a burs
   await h.reply({running:false});assert.equal(h.text(),'');h.ui.close();h.command('A');await h.tick(60000);assert.equal(h.calls.length,3);
 });
 
-test('a hung status read expires; malformed data never restores a badge',async t=>{
-  const h=harness(t);h.mountStatus('A');await h.reply({running:true});await h.tick(3000);
-  await h.tick(15000);assert.ok(h.calls[1].opts.signal.aborted);assert.equal(h.text(),'');
-  await h.tick(10000);assert.equal(h.calls.length,3);await h.reply({running:'true'});assert.equal(h.text(),'');
+test('a hung or malformed poll does not erase the last known history entry',async t=>{
+  const h=harness(t);h.mountStatus('A');await h.reply({running:false,hasBoard:true});await h.tick(10000);
+  await h.tick(15000);assert.ok(h.calls[1].opts.signal.aborted);assert.match(h.text(),/Swarm 历史/);
+  await h.tick(10000);assert.equal(h.calls.length,3);await h.reply({running:'true'});assert.match(h.text(),/Swarm 历史/);
+});
+
+// Small/spec: approved next-message launch and run management, through native slots.
+test('arming Swarm edits only the chosen composer and never dispatches before Send',async t=>{
+  const h=harness(t);
+  assert.equal(h.mountLaunch({subagent:{}}),null);
+  assert.equal(h.mountLaunch({allowed:false}),null);
+  assert.equal(h.mountLaunch({phase:'claimed',claim:{name:'goal'}}).props.disabled,true);
+  assert.equal(h.mountLaunch({attachmentIds:['one']}).props.disabled,true);
+  const button=h.mountLaunch({sessionId:'A',draft:'  finish the audit',draftRev:7});
+  assert.equal(button.props['aria-pressed'],false);
+  button.props.onClick();
+  assert.equal(h.calls.length,0);
+  const [{id,event,value:{claim,span}}]=h.edits;
+  assert.equal(id,'A');assert.equal(event,'slash/input-begin-command');
+  assert.deepEqual({...span},{start:0,end:0,draftRev:7});
+  const armed=h.mountLaunch({sessionId:'A',phase:'claimed',claim,draftRev:8});
+  assert.equal(armed.props['aria-pressed'],true);
+  armed.props.onClick();
+  assert.equal(h.edits[1].event,'slash/input-consume-token');
+  assert.deepEqual({...h.edits[1].value.guard.span},{start:0,end:1,draftRev:8});
+  assert.equal(h.calls.length,0);
+});
+
+test('restored Swarm drafts submit literal task prose only to the current session',async t=>{
+  const h=harness(t);
+  const pick=h.mountLaunch({sessionId:'old'});pick.props.onClick();
+  const token=h.edits[0].value.claim.token.trimEnd();
+  h.mountLaunch({sessionId:'new'});
+  const restored=await h.restore('new',token);
+  const submit=restored.submit('finish this report\nstatus notes',h.scope('new'));
+  assert.equal(h.calls[0].url,'api/dk-swarm/launch');
+  assert.deepEqual(h.calls[0].body,{sessionId:'new',task:'finish this report\nstatus notes'});
+  await h.reply({queued:true});
+  assert.equal((await submit).kind,'success');
+  assert.equal(await h.enter('new','ordinary follow-up'),undefined);
+  assert.equal(await h.enter('new','/swarm status'),undefined);
+});
+
+test('typing the internal draft marker neither arms Swarm nor dispatches a task',async t=>{
+  const h=harness(t);
+  assert.equal(h.mountLaunch({draft:'/swarm-run finish the audit'}).props['aria-pressed'],false);
+  await assert.rejects(h.enter('A','/swarm-run finish the audit'),/launchUseButton/);
+  assert.equal(h.calls.length,0);
+});
+
+test('blank or structured tasks never dispatch; Host refusal settles as a draft-preserving error',async t=>{
+  const h=harness(t);
+  const claim=await h.restore('A','/swarm-run');
+  for(const state of [{attachmentIds:['file']},{occurrences:[{}]}]) {
+    h.mountLaunch({sessionId:'A',...state});
+    assert.equal((await claim.submit('task',h.scope('A'))).text,'launchTextOnly');
+  }
+  h.mountLaunch({sessionId:'A'});
+  assert.equal((await claim.submit('   ',h.scope('A'))).text,'launchEmpty');
+  assert.equal(h.calls.length,0);
+  const submit=claim.submit('task',h.scope('A'));
+  await h.respond({ok:false,error:{code:'BUSY',message:'root is busy'}},409);
+  assert.deepEqual({...await submit},{kind:'error',text:'root is busy'});
+});
+
+test('a lost launch response keeps the draft and never automatically resends the task',async t=>{
+  const h=harness(t);
+  h.mountLaunch({sessionId:'A'});
+  const claim=await h.restore('A','/swarm-run');
+  const submit=claim.submit('task',h.scope('A'));
+  h.calls[0].reject(Error('connection lost'));
+  assert.equal((await submit).kind,'error');
+  await h.tick(60000);
+  assert.equal(h.calls.length,1);
+});
+
+test('finish confirms the selected run, reports partial failure, and keeps the completed board',async t=>{
+  const h=harness(t);h.mount('A');
+  const current={runStatus:'running',runNumber:3,currentTask:'Audit'};
+  await h.reply(snapshot('queued',{...current,queued:true}));
+  assert.match(h.text(),/queued/);assert.doesNotMatch(h.text(),/followUp/);
+  await h.click('finish');await h.click('cancel');assert.equal(h.calls.length,1);
+  await h.click('finish');
+  const dialog=h.ui.scan(h.tree(),el=>el.type==='dialog')[0];
+  assert.ok(dialog.props['aria-labelledby']);
+  assert.equal(h.ui.scan(dialog,el=>el.type==='button')[0].props.autoFocus,true);
+  const confirmFinish=()=>h.ui.scan(h.tree(),el=>el.type==='dialog')[0].children
+    .flatMap(el=>h.ui.scan(el,node=>node.type==='button'&&h.ui.text(node)==='finish'))[0].props.onClick();
+  const pending=confirmFinish();
+  assert.equal(h.calls[1].url,'api/dk-swarm/finish');
+  assert.deepEqual(h.calls[1].body,{sessionId:'A',runNumber:3});
+  assert.match(h.text(),/finishing/);
+  await h.respond(ok({failedCount:1,failed:['worker still active']}),200,1);await pending;
+  assert.match(h.text(),/finishPartial.*worker still active/);
+  await h.reply(snapshot('running',current));assert.match(h.text(),/followUp/);
+  await h.click('finish');const retry=confirmFinish();
+  const finishIndex=h.calls.length-1;
+  await h.respond(ok({failedCount:0,failed:[]}),200,finishIndex);await retry;
+  await h.reply(snapshot('finished',{runStatus:'finished',runNumber:3,title:'Audited board'}));
+  assert.match(h.text(),/Audited board.*finished/);
+  assert.equal(h.ui.scan(h.tree(),el=>el.type==='button'&&h.ui.text(el)==='finish').length,0);
 });
 
 test('model candidates save the catalog model id, not its display name',async t=>{

@@ -17,13 +17,15 @@ function fixtureState() {
 
 // Simulate only Connection's already-admitted Peer boundary; the runtime test
 // below exercises Host/Origin, signed cookies and actual channel disposal.
-function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = fixtureState() } = {}) {
+function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = fixtureState(), finish = () => assert.fail('unexpected finish'),
+  resolveAgent = () => assert.fail('unexpected session resolution'), startTask = () => assert.fail('unexpected launch'), archivedSessionIds = [] } = {}) {
   const routes = new Map();
   let peer;
   const owner = { principal: { kind: 'owner' } };
-  registerSwarmLive({ state, ctx: { inject(_, apply) {
+  registerSwarmLive({ state, finish, startTask, ctx: { inject(_, apply) {
     apply({ webServer: { host }, connection: { browserPeer: owner, allowsRemoteAuthorities,
-      admit: () => ({ peer }), fetch: { register(route) { routes.set(route.path, route.fetch); } } } });
+      admit: () => ({ peer }), fetch: { register(route) { routes.set(route.path, route.fetch); } } },
+      sessionController: { resolveAgent }, workspaceRegistry: { archivedSessionIds } });
   } } });
   async function call(path, data, admitted = owner, abort = signal) {
     peer = admitted;
@@ -34,6 +36,8 @@ function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = 
   return {
     read: (data = payload, ...rest) => call('/api/dk-swarm/liveView', data, ...rest),
     status: (data, ...rest) => call('/api/dk-swarm/status', data, ...rest),
+    finish: (data, ...rest) => call('/api/dk-swarm/finish', data, ...rest),
+    launch: (data, ...rest) => call('/api/dk-swarm/launch', data, ...rest),
   };
 }
 
@@ -56,13 +60,16 @@ test('status reports only an explicitly running root, without reading posts or l
   const board = { rootId: 'root', title: 'Private', enabled: true };
   const { status } = harness({ state: { board: id => id === 'root' ? board : null,
     api: { visiblePosts: () => assert.fail('status must not project the board') } } });
-  const idle = { ok: true, value: { running: false } };
-  assert.deepEqual(await status({ sessionId: 'root' }), idle, 'legacy switch alone is not a run');
+  const history = { ok: true, value: { running: false, hasBoard: true } };
+  assert.deepEqual(await status({ sessionId: 'root' }), history, 'legacy switch alone is not a run');
   board.runStatus = 'running';
-  assert.deepEqual(await status({ sessionId: 'root' }), { ok: true, value: { running: true } });
-  assert.deepEqual(await status({ sessionId: 'child' }), idle);
+  board.runs = [{ awaitingKickoff: true }];
+  assert.deepEqual(await status({ sessionId: 'root' }), { ok: true, value: { running: true, queued: true, hasBoard: true } });
+  board.runs[0].awaitingKickoff = false;
+  assert.deepEqual(await status({ sessionId: 'root' }), { ok: true, value: { running: true, hasBoard: true } });
+  assert.deepEqual(await status({ sessionId: 'child' }), { ok: true, value: { running: false, hasBoard: false } });
   board.runStatus = 'finished';
-  assert.deepEqual(await status({ sessionId: 'root' }), idle);
+  assert.deepEqual(await status({ sessionId: 'root' }), history);
 });
 
 test('LiveShare, API owners and remotely exposed Hosts cannot look up any board', async () => {
@@ -93,8 +100,61 @@ test('only the live read shape reaches the board; aborted requests never project
   await assert.rejects(read(payload, undefined, AbortSignal.abort()), { name: 'AbortError' });
 });
 
+// Small/spec: finishing from Helm is an owner-only, run-bound operation.
+test('finish only admits a local browser owner and an exact run selector', async () => {
+  const calls = [];
+  const operation = (id, guard) => { calls.push([id, guard]); return { failed: ['teammate still active'] }; };
+  const { finish } = harness({ finish: operation });
+  const selector = { sessionId: 'root', runNumber: 2 };
+  for (const peer of [{ principal: { kind: 'owner' } }, { principal: { kind: 'share-viewer' } }, null]) {
+    assert.equal((await finish(selector, peer)).error.code, 'swarm/forbidden');
+  }
+  assert.equal((await harness({ allowsRemoteAuthorities: true, finish: operation }).finish(selector)).error.code, 'swarm/forbidden');
+  for (const data of [null, { ...selector, runNumber: 0 }, { ...selector, extra: true }]) {
+    assert.equal((await finish(data)).error.code, 'swarm/bad-request');
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await finish(selector), { ok: true, value: { failedCount: 1, failed: ['teammate still active'] } });
+  assert.deepEqual(calls, [['root', { runNumber: 2 }]]);
+});
+
+// Small/spec: only the local browser owner may send a literal task to the exact root.
+test('launch refuses unauthorized or malformed requests before resolving a session', async () => {
+  const brief = { sessionId: 'root', task: 'finish the report' };
+  const { launch } = harness();
+  for (const peer of [{ principal: { kind: 'owner' } }, { principal: { kind: 'share-viewer' } }, null]) {
+    assert.equal((await launch(brief, peer)).error.code, 'swarm/forbidden');
+  }
+  assert.equal((await harness({ allowsRemoteAuthorities: true }).launch(brief)).error.code, 'swarm/forbidden');
+  for (const data of [null, { ...brief, task: ' \n' }, { ...brief, attachments: [] }, { ...brief, task: '中'.repeat(22_000) }]) {
+    assert.equal((await launch(data)).ok, false);
+  }
+  await assert.rejects(launch(brief, undefined, AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('launch refuses archived sessions and a mismatched resolver result', async () => {
+  const brief = { sessionId: 'root', task: 'check the report' };
+  const archived = harness({ archivedSessionIds: ['root'] });
+  assert.equal((await archived.launch(brief)).error.code, 'swarm/archived');
+  const mismatch = harness({ resolveAgent: async () => ({ agent: { id: 'another-root' } }) });
+  assert.equal((await mismatch.launch(brief)).error.code, 'swarm/session-mismatch');
+});
+
+test('launch passes task prose as-is to the resolved root and surfaces admission refusal', async () => {
+  const task = 'finish the report\nstatus summary';
+  const root = { id: 'root' };
+  const calls = [];
+  const config = { resolveAgent: async id => { assert.equal(id, root.id); return { agent: root }; },
+    startTask(agent, text, launchSignal) { assert.equal(launchSignal.aborted, false); calls.push([agent, text]); } };
+  const brief = { sessionId: root.id, task };
+  assert.deepEqual(await harness(config).launch(brief), { ok: true, value: { queued: true } });
+  assert.deepEqual(calls, [[root, task]]);
+  const busy = harness({ ...config, startTask() { throw Object.assign(Error('root is busy'), { code: 'BUSY' }); } });
+  assert.equal((await busy.launch(brief)).error.code, 'BUSY');
+});
+
 const runtime = process.env.DSH_TEST_RUNTIME;
-test('installed Connection: only a trusted browser cookie reads the local RPC until its plugin unloads',
+test('installed Connection: local owner reads and mutates Swarm until its plugin unloads',
   { skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest' }, async (t) => {
     const require = createRequire(runtime);
     const { Context } = require('@deepseek-ai/cordis');
@@ -105,7 +165,16 @@ test('installed Connection: only a trusted browser cookie reads the local RPC un
     host.provide('credentials', { modifyRecord: (_key, update) => update(undefined) });
     fibers.push(await host.plugin(require('@deepseek-ai/dsh-host-webserver').default, { host: '127.0.0.1', port: 0 }));
     fibers.push(await host.plugin(require('@deepseek-ai/dsh-client-connection')));
-    const swarm = await host.plugin({ apply(ctx) { registerSwarmLive({ ctx, state: fixtureState() }); } });
+    const finished = [], launched = [];
+    const root = { id: 'root' };
+    // Native Connection is real; resolution and runtime are isolated stubs.
+    host.provide('sessionController', { resolveAgent: async id => {
+      assert.equal(id, root.id); return { agent: root };
+    } });
+    host.provide('workspaceRegistry', { archivedSessionIds: [] });
+    const swarm = await host.plugin({ apply(ctx) { registerSwarmLive({ ctx, state: fixtureState(),
+      finish(id, { runNumber }) { finished.push([id, runNumber]); return { failed: [] }; },
+      startTask(agent, task) { assert.equal(agent, root); launched.push(task); } }); } });
     fibers.push(swarm);
 
     const base = host.webServer.getOrigin();
@@ -143,8 +212,25 @@ test('installed Connection: only a trusted browser cookie reads the local RPC un
     const rpc = (path, body) => fetch(new URL(`api/dk-swarm/${path}`, base), { method: 'POST',
       headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await rpc('mode', { sessionId: 'root', enabled: true })).status, 404);
+    const finishBody = { sessionId: 'root', runNumber: 2 };
+    const finish = (headers = {}) => fetch(new URL('api/dk-swarm/finish', base), { method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(finishBody) });
+    assert.equal((await finish()).status, 401);
+    assert.equal((await finish({ cookie, origin: 'https://foreign.invalid' })).status, 403);
+    assert.deepEqual(finished, []);
+    assert.deepEqual(await (await rpc('finish', finishBody)).json(), { ok: true, value: { failed: [], failedCount: 0 } });
+    assert.deepEqual(finished, [['root', 2]]);
+    const launchBody = { sessionId: root.id, task: 'finish the documentation' };
+    const launch = (headers = {}) => fetch(new URL('api/dk-swarm/launch', base), { method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(launchBody) });
+    assert.equal((await launch()).status, 401);
+    assert.equal((await launch({ cookie, origin: 'https://foreign.invalid' })).status, 403);
+    assert.equal((await launch({ cookie: exchange('/connect'), origin: base })).status, 403);
+    assert.deepEqual(launched, []);
+    assert.deepEqual(await (await rpc('launch', launchBody)).json(), { ok: true, value: { queued: true } });
+    assert.deepEqual(launched, [launchBody.task]);
     assert.equal((await rpc('status', { sessionId: 'root', enabled: true })).status, 400);
-    assert.deepEqual(await (await rpc('status', { sessionId: 'root' })).json(), { ok: true, value: { running: false } });
+    assert.deepEqual(await (await rpc('status', { sessionId: 'root' })).json(), { ok: true, value: { running: false, hasBoard: true } });
     const owner = await read({ cookie, origin: base });
     assert.equal((await owner.json()).value.view.title, 'Local board');
     assert.equal(owner.headers.get('cache-control'), 'no-store');

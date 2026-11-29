@@ -85,7 +85,7 @@ function memberLine(member) {
 
 export function formatStatus(view) {
   const lines = [`Swarm "${view.title}" — seq ${view.seq}`];
-  if (view.runStatus === 'failed') lines.push('Task startup failed; retry with /swarm <task> on the idle root session.');
+  if (view.runStatus === 'failed') lines.push('Task startup failed; retry using the Swarm button by the idle root session composer.');
   if (view.currentTask) lines.push(`Running task: ${view.currentTask}`);
   else if (view.plan?.goal) lines.push(`Goal: ${view.plan.goal}`);
   lines.push(`Members: ${view.counts.members} (${view.counts.active} active worker${view.counts.active === 1 ? '' : 's'})`);

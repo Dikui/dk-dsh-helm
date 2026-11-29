@@ -162,12 +162,14 @@ export function buildPublicView(board, options = {}) {
   const totalLimit = clampInt(options.totalLimit, VIEW_TOTAL_LIMIT, 512, VIEW_TOTAL_LIMIT);
   const allMembers = Object.values(board.members ?? {});
   const allPosts = (board.posts ?? []).filter((post) => post.kind !== 'control');
-  // A reopened board may still have an earlier plan. Publish only this run's
-  // bounded brief, not the durable run records or their queue identities.
+  // Runs append for the life of a board. The ordinal binds Finish to the
+  // displayed run without exposing any queue identity or durable run record.
   const { runStatus } = board;
+  const latest = board.runs?.at(-1);
   const run = ['running', 'finished', 'failed'].includes(runStatus) ? { runStatus } : {};
-  const brief = runStatus === 'running' && Array.isArray(board.runs) && board.runs.at(-1)?.task;
-  if (typeof brief === 'string') run.currentTask = truncateText(brief, 300);
+  if (runStatus === 'starting' || (runStatus === 'running' && latest?.awaitingKickoff === true)) run.queued = true;
+  if (latest && (run.queued || run.runStatus)) run.runNumber = board.runs.length;
+  if ((run.queued || runStatus === 'running') && typeof latest?.task === 'string') run.currentTask = truncateText(latest.task, 300);
 
   const members = allMembers.slice(0, memberLimit).map((raw) => {
     const channels = Array.isArray(raw.channels)
@@ -221,6 +223,8 @@ export function buildPublicView(board, options = {}) {
     v: 1,
     title: truncateText(String(board.title ?? 'Swarm'), 64),
     ...(run.runStatus ? { runStatus } : {}),
+    ...(run.runNumber ? { runNumber: run.runNumber } : {}),
+    ...(run.queued ? { queued: true } : {}),
     seq: board.seq ?? 0,
     plan: null,
     counts,

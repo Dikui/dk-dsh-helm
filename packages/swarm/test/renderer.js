@@ -6,6 +6,7 @@ export function renderer(){
   const react={createElement:(type,props,...children)=>({type,props:props??{},children:children.flat(Infinity)}),Fragment:Symbol('fragment'),
     useState(value){const {cells}=instance,i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{writes++;cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return instance.cells[i]??={current:value};},
+    useId(){return `test-id-${cursor++}`;},
     useEffect(fn,deps){const {cells,effects}=instance,i=cursor++;
       if(!cells[i]||deps.some((v,j)=>cells[i][j]!==v)){effects[i]?.();cells[i]=deps;effects[i]=fn();}},
     useCallback(fn,deps){return stable('callback',()=>fn,deps);},

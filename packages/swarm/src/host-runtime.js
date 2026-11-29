@@ -251,7 +251,7 @@ export class SwarmHost {
 
   async failKickoff(rootId, messageId) {
     await this.endTask(rootId, 'failed', messageId);
-    this.log('warn', `task kickoff was not confirmed for ${rootId}; retry /swarm <task>`);
+    this.log('warn', `task kickoff was not confirmed for ${rootId}; retry from the Swarm composer button`);
   }
 
   async preStep(payload, next) {
@@ -694,7 +694,7 @@ export class SwarmHost {
       throw failure('UNAVAILABLE', 'the root agent cannot admit a waking task turn');
     }
     if (this.startingTasks.has(agent.id) || this.drains.has(agent.id) || agent.status === 'running') {
-      throw failure('BUSY', 'the root session is busy; wait until idle and retry /swarm');
+      throw failure('BUSY', 'the root session is busy; wait until idle and retry from the Swarm composer button');
     }
     this.startingTasks.add(agent.id);
     try {
@@ -702,7 +702,7 @@ export class SwarmHost {
         const admission = AbortSignal.any([this.lifecycle.signal, maintenanceSignal, ...(signal ? [signal] : [])]);
         const check = () => {
           admission.throwIfAborted();
-          if (agent.inbox?.hasPending) throw failure('BUSY', 'the root already has queued input; wait until idle and retry /swarm');
+          if (agent.inbox?.hasPending) throw failure('BUSY', 'the root already has queued input; wait until idle and retry from the Swarm composer button');
         };
         check();
         const message = deepFreeze({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: task }], source: { kind: 'user' } });
@@ -1020,11 +1020,17 @@ export class SwarmHost {
    * refused only while the drain is active; the board itself stays readable and
    * a later add succeeds. Concurrent calls share one drain.
    */
-  async finish(rootId) {
+  async finish(rootId, { runNumber } = {}) {
+    const board = this.state.board(rootId);
+    // A panel's confirmation is for the displayed run, not any future run.
+    // Compare synchronously, before joining or opening the drain.
+    if (runNumber !== undefined && (board?.rootId !== rootId || board.runStatus !== 'running' || board.runs?.length !== runNumber)) {
+      throw failure('STALE_RUN', 'this Swarm run is no longer current');
+    }
     if (this.startingTasks.has(rootId)) throw failure('BUSY', 'task admission is in progress; retry finish');
     const running = this.drains.get(rootId);
     if (running) return running.promise;
-    if (!this.state.board(rootId)) throw failure('NOT_MEMBER', 'no swarm board');
+    if (!board) throw failure('NOT_MEMBER', 'no swarm board');
     const drain = {};
     let settle;
     drain.promise = new Promise((resolve, reject) => {

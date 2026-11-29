@@ -86,14 +86,14 @@ async function nativeHarness() {
   return { host, state, root, subagents: ctx.subagents, tools, run: rawInput => command.handler({ agent: root, rawInput }) };
 }
 
-test('status gives the owner a retry command after a failed kickoff', async () => {
+test('status points the owner to the composer button after a failed kickoff', async () => {
   const { state, root, run } = await nativeHarness();
   await state.startTask(root, 'Check inventory', 'kickoff-1');
   const ended = await state.act(root.id, root.id, {type:'endTask', status:'failed', messageId:'kickoff-1'});
   assert.equal(ended.result.ok, true);
   const status = await run('status');
   assert.equal(status.kind, 'success');
-  assert.match(status.text, /failed.*\/swarm <task>/i);
+  assert.match(status.text, /failed.*Swarm button/i);
   assert.doesNotMatch(status.text, /Running task:/);
 });
 
@@ -107,8 +107,18 @@ test('documented management verbs and aliases never launch a coordinator turn', 
   const verbs = [...text.matchAll(/^\/swarm ([a-z]+(?:\|[a-z]+)*)\b/gm)].flatMap(m => m[1].split('|'));
   for (const verb of new Set([...verbs, '-h', '--help', 'start', 'reconcile'])) await run(verb);
   assert.deepEqual(launches, []);
-  await run('-- finish this documentation');
-  assert.deepEqual(launches, ['finish this documentation']);
+});
+
+// Small/spec: composer-only launch; prior task syntax and the literal escape hatch are not commands.
+test('legacy slash task input is refused without launching a coordinator turn', async () => {
+  let command;
+  registerSwarmCommands({ ctx: { commands: { register: def => { command = def; } } },
+    startTask: () => assert.fail('slash input must not launch') });
+  for (const rawInput of ['write the report', '-- finish the documentation', 'run task']) {
+    const result = await command.handler({ agent: { id: 'lead' }, rawInput });
+    assert.equal(result.kind, 'error');
+    assert.match(result.text, /Swarm button/);
+  }
 });
 
 test('native add freezes the criterion into the actual first prompt and notifies the registered owner only after commit', async () => {
