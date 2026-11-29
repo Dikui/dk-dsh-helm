@@ -168,8 +168,8 @@ async function commandHarness(t, options) {
 const human = (id, text) => ({ ...makeMessage(text), id, source: { kind: 'user' } });
 const claim = (rt, message, agent = rt.root, turn = 1) =>
   rt.events.find(e => e.name === 'agent/inbox/claimed').handler({ agent, message, turn });
-const propose = (rt, messages, { agent = rt.root, decision = { kind: 'enter', messages }, signal } = {}) =>
-  rt.host.preStep({ agent, messages, turn: 1, signal }, async () => decision);
+const propose = (rt, messages, { agent = rt.root, turn = 1, decision = { kind: 'enter', messages }, signal } = {}) =>
+  rt.host.preStep({ agent, messages, turn, signal }, async () => decision);
 
 // Small/regression: the native Mode opens one board for the original human turn.
 test('Swarm Mode offers coordination on the original task turn without enqueueing another message', async t => {
@@ -222,21 +222,55 @@ test('a removed, rejected or canceled human message never starts a Swarm board',
   }
 });
 
-test('finishing a native Swarm run keeps history and later messages stay ordinary', async t => {
+// Small/regression: finishing the run must not switch the session out of Swarm Mode.
+test('Swarm Mode starts the next human task on the same board after finish', async t => {
   const rt = await commandHarness(t, { preset: 'swarm' });
-  const message = human('task', 'initial brief');
-  claim(rt, message);
-  await propose(rt, [message]);
-  const followup = human('followup', 'new detail');
-  claim(rt, followup);
-  assert.deepEqual((await propose(rt, [followup])).messages, [followup]);
-  await rt.host.finish(rt.root.id);
-  const later = human('later', 'now explain the results');
-  claim(rt, later);
-  assert.equal(rt.host.canOfferSwarmTool(rt.root), false);
-  assert.deepEqual((await propose(rt, [later])).messages, [later]);
-  assert.equal(rt.state.board('root').runStatus, 'finished');
-  assert.deepEqual(rt.state.board('root').runs.map(run => run.messageId), [message.id]);
+  registerSwarmTools(rt.host);
+  const tool = rt.tools.find(e => e.definition.name === 'swarm');
+  const first = human('first', 'review the inputs');
+  claim(rt, first);
+  await propose(rt, [first]);
+  const detail = human('detail', 'also check empty inputs');
+  claim(rt, detail, rt.root, 2);
+  assert.deepEqual((await propose(rt, [detail], { turn: 2 })).messages, [detail]);
+  assert.equal(rt.host.view('root').runNumber, 1);
+  assert.equal((await rt.run('finish')).kind, 'success');
+  assert.equal(tool.opts.when({ agent: rt.root }), false);
+
+  const second = human('second', 'review the outputs');
+  claim(rt, second, rt.root, 3);
+  assert.equal(tool.opts.when({ agent: rt.root }), true);
+  assert.match(rt.sections[0].text({ agent: rt.root }), /coordinator/);
+  assert.deepEqual((await propose(rt, [second], { turn: 3 })).messages, [second]);
+  assert.deepEqual(rt.state.board('root').runs.map(r => [r.messageId, r.status]), [['first', 'finished'], ['second', undefined]]);
+  const status = await tool.definition.execute({ action: 'status' }, { agent: rt.root });
+  assert.equal(status.ok, true);
+  assert.equal(status.view.currentTask, 'review the outputs');
+  assert.equal(status.view.runNumber, 2);
+  const dispatch = await tool.definition.execute({ action: 'add', name: 'reviewer', prompt: 'Check the outputs' }, { agent: rt.root });
+  assert.equal(dispatch.ok, true);
+  assert.equal(rt.state.member('root', dispatch.member.sessionId).status, 'active');
+});
+
+// Small/regression: a restored inbox may replay the old kickoff alongside a fresh human message.
+test('Swarm Mode never uses a completed task message to start another run', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const first = human('original', 'check inventory');
+  claim(rt, first);
+  await propose(rt, [first]);
+  await rt.host.finish('root');
+  const restored = await reopen(t, rt.store.get(boardKey('root')), [], { preset: 'swarm' });
+  claim(restored, makeMessage('previous run ended'));
+  claim(restored, first);
+  assert.equal(restored.host.canOfferSwarmTool(restored.root), false);
+  await propose(restored, [first]);
+  assert.equal(restored.host.view('root').runStatus, 'finished');
+
+  // Same text is legitimate new input; identity, not the brief, binds a run.
+  const fresh = human('new-request', 'check inventory');
+  for (const m of [first, fresh]) claim(restored, m, restored.root, 2);
+  await propose(restored, [first, fresh], { turn: 2 });
+  assert.deepEqual(restored.state.board('root').runs.map(r => r.messageId), [first.id, fresh.id]);
 });
 
 // Build boards persisted by 0.0.13 without running the removed launcher.
@@ -251,8 +285,8 @@ async function legacyKickoff(rt, task, snapshots) {
 
 const enterStep = (rt, messages) => rt.host.preStep({ agent: rt.root, messages }, async () => ({ kind: 'enter', messages }));
 
-async function reopen(t, board, pending = []) {
-  const rt = makeRuntime();
+async function reopen(t, board, pending = [], options) {
+  const rt = makeRuntime(options);
   rt.store.map.set(boardKey('root'), clone(board));
   rt.root.inbox = { get hasPending() { return !!pending.length; }, remove(id) {
     const i = pending.findIndex(m => m.id === id);

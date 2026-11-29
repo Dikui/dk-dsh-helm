@@ -8,7 +8,7 @@ import {
   truncateText,
 } from './host-format.js';
 import { buildPublicView } from './host-view.js';
-import { COORDINATOR_POLICY, hasTeammate, rootParticipates } from './coordinator.js';
+import { COORDINATOR_POLICY, hasTaskMessage, hasTeammate, rootParticipates } from './coordinator.js';
 import { WalletAlerts } from './quota-watch.js';
 import { startStallMonitor } from './stall-monitor.js';
 import {
@@ -250,7 +250,7 @@ export class SwarmHost {
       }
       // Claims arrive before tool and prompt assembly. No board is written
       // until pre-step accepts the original human message.
-      if (this.canStartInMode(agent) && taskBrief(message, board?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes)) {
+      if (this.canStartInMode(agent) && !hasTaskMessage(board, message.id) && taskBrief(message, board?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes)) {
         const claimed = this.nativeClaims.get(agent);
         if (claimed && claimed.turn === turn) claimed.ids.add(message.id);
         else this.nativeClaims.set(agent, { turn, ids: new Set([message.id]) });
@@ -279,13 +279,13 @@ export class SwarmHost {
 
   async failKickoff(rootId, messageId) {
     await this.endTask(rootId, 'failed', messageId);
-    this.log('warn', `task kickoff was not confirmed for ${rootId}; start a new session in Swarm mode`);
+    this.log('warn', `task kickoff was not confirmed for ${rootId}; send the brief again in a Swarm mode session`);
   }
 
   canStartInMode(agent) {
     if (this.disposed || !agent?.session || this.startingTasks.has(agent.id) || this.drains.has(agent.id)) return false;
     const board = this.state.board(agent.id);
-    if (board?.runs?.length || rootParticipates(board) || this.state.rootAgent(agent.id) !== agent) return false;
+    if (board?.runStatus === 'starting' || rootParticipates(board) || this.state.rootAgent(agent.id) !== agent) return false;
     try {
       return this.ctx.get?.('agentPresets')?.presetForSession(agent.session) === SWARM_PRESET_ID
         && this.ctx.subagents.rootOf(agent) === agent;

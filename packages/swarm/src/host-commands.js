@@ -7,7 +7,7 @@ import { coordinationCommand, coordinationHelp } from './coordination-commands.j
 const USAGE = [
   'Swarm — a shared board for a lead session and native teammates.',
   '',
-  'To start a task, open a new session, select swarm mode in the Mode menu and send the brief.',
+  'Select swarm mode in the Mode menu of a new session and send the brief. After a run finishes, send the next brief in the same session.',
   'Slash commands below manage the board and teammates; they do not start a run.',
   '/swarm init [title]                 Create a board for manual management (does not start a task)',
   '/swarm add <name> [flags] <task>    Spawn a teammate (alias: start)',
@@ -111,7 +111,7 @@ export function registerSwarmCommands(host) {
           return { kind: 'success', text: USAGE };
         }
         if (!MANAGEMENT.has(verb)) {
-          return { kind: 'error', text: 'To start a Swarm task, select swarm mode in the Mode menu of a new session. For management commands, use /swarm help.' };
+          return { kind: 'error', text: 'Send the task as a regular message in your Swarm session. If you do not have one, select swarm mode in the Mode menu of a new session. For management commands, use /swarm help.' };
         }
         const words = splitWords(text.slice(head.length));
 

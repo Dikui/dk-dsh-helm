@@ -8,6 +8,11 @@ export function hasTeammate(board) {
   return Object.values(board.members ?? {}).some(member => member && member.role !== 'coordinator' && member.status !== 'killed');
 }
 
+// A run's kickoff message is single-use, even after a session restores its inbox.
+export function hasTaskMessage(board, messageId) {
+  return board?.runs?.some(run => run.messageId === messageId) ?? false;
+}
+
 // Explicit starts take precedence over the retired switch. Only legacy teams
 // with an actual roster keep their old tools; an empty or finished board is history.
 export function rootParticipates(board) {
