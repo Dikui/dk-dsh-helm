@@ -132,7 +132,7 @@ test('legacy slash task input points to a regular chat request instead of launch
     assert.equal(result.kind, 'error');
     assert.match(result.text, /regular chat message/i);
     assert.match(result.text, /ask the lead to use Swarm/i);
-    assert.match(result.text, /swarm mode in the Mode menu/);
+    assert.match(result.text, /Swarm mode in the Mode menu/);
   }
 });
 

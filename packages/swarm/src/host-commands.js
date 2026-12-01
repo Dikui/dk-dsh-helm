@@ -7,7 +7,7 @@ import { coordinationCommand, coordinationHelp } from './coordination-commands.j
 const USAGE = [
   'Swarm — a shared board for a lead session and native teammates.',
   '',
-  'Select swarm mode in the Mode menu of a new session and chat normally. The lead answers ordinary questions directly.',
+  'Select Swarm mode in the Mode menu of a new session and chat normally. The lead answers ordinary questions directly.',
   'For independent work, a second check, or an explicit request to use Swarm, the lead starts a run and adds teammates.',
   'During a run you can ask the lead follow-up questions. After finish, the same session returns to on-demand collaboration.',
   'Slash commands below manage the board and teammates; they do not start a run.',
@@ -113,7 +113,7 @@ export function registerSwarmCommands(host) {
           return { kind: 'success', text: USAGE };
         }
         if (!MANAGEMENT.has(verb)) {
-          return { kind: 'error', text: 'Send a regular chat message instead of /swarm <task>. To request teammates, ask the lead to use Swarm. If needed, select swarm mode in the Mode menu of a new session. For management commands, use /swarm help.' };
+          return { kind: 'error', text: 'Send a regular chat message instead of /swarm <task>. To request teammates, ask the lead to use Swarm. If needed, select Swarm mode in the Mode menu of a new session. For management commands, use /swarm help.' };
         }
         const words = splitWords(text.slice(head.length));
 
@@ -133,7 +133,7 @@ export function registerSwarmCommands(host) {
 
         let entry = host.state.resolve(agent);
         if (!entry) {
-          throw failure('NOT_MEMBER', 'no Swarm board here yet. In swarm mode, chat normally or ask the lead to use Swarm. For manual setup in a root session, use /swarm init.');
+          throw failure('NOT_MEMBER', 'no Swarm board here yet. In Swarm mode, chat normally or ask the lead to use Swarm. For manual setup in a root session, use /swarm init.');
         }
 
         const coordination = await coordinationCommand(host, invocation, verb, words);

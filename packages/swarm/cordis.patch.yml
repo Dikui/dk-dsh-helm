@@ -5,7 +5,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: swarm
-        name: swarm mode
+        name: Swarm mode
         description: Chat normally. The lead answers directly and uses Swarm for independent work or checks, or when you ask for teammates.
         order: 5
         # Teammates inherit these tools. Dispatch uses the Swarm board instead
