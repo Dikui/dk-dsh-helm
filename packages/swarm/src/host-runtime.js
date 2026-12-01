@@ -8,7 +8,7 @@ import {
   truncateText,
 } from './host-format.js';
 import { buildPublicView } from './host-view.js';
-import { COORDINATOR_POLICY, hasTaskMessage, hasTeammate, rootParticipates } from './coordinator.js';
+import { COORDINATOR_POLICY, ON_DEMAND_POLICY, hasTaskMessage, hasTeammate, rootParticipates } from './coordinator.js';
 import { WalletAlerts } from './quota-watch.js';
 import { startStallMonitor } from './stall-monitor.js';
 import {
@@ -121,7 +121,9 @@ export class SwarmHost {
     this.inflightAdds = new Map();
     this.drains = new Map();
     this.startingTasks = new Set();
-    this.nativeClaims = new WeakMap();
+    // Process-local only: { turn, ids } during step assembly, then a bounded
+    // { turn, messageId, task, signal } after admission. Never persist solo chat.
+    this.startRequests = new WeakMap();
     this.otherTurnClaims = new WeakMap();
     // Disposals that could not be confirmed, scoped by root. finish retries
     // these on later calls instead of forgetting a possibly live child.
@@ -174,7 +176,9 @@ export class SwarmHost {
       text: ({ agent }) => {
         const board = agent && this.state.board(agent.id);
         const running = board?.runStatus === 'running' && this.taskRoleAvailable(agent, board);
-        return !this.disposed && (running || this.nativeClaims.has(agent) && this.canStartInMode(agent)) ? COORDINATOR_POLICY : '';
+        if (this.disposed) return '';
+        if (running) return COORDINATOR_POLICY;
+        return this.canOfferStart(agent) ? ON_DEMAND_POLICY : '';
       },
     });
     if (typeof off === 'function') this.off.push(off);
@@ -248,16 +252,18 @@ export class SwarmHost {
         if (message.id === run.messageId) this.otherTurnClaims.delete(agent);
         else this.otherTurnClaims.set(agent, run.messageId);
       }
-      // Claims arrive before tool and prompt assembly. No board is written
-      // until pre-step accepts the original human message.
+      // Consecutive turns can run without an idle event. Even a notification
+      // must not inherit the previous turn's right to start a team.
+      const request = this.startRequests.get(agent);
+      if (request && (request.turn !== turn || (request.task && message.source?.kind === 'user'))) this.startRequests.delete(agent);
       if (this.canStartInMode(agent) && !hasTaskMessage(board, message.id) && taskBrief(message, board?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes)) {
-        const claimed = this.nativeClaims.get(agent);
-        if (claimed && claimed.turn === turn) claimed.ids.add(message.id);
-        else this.nativeClaims.set(agent, { turn, ids: new Set([message.id]) });
+        const pending = this.startRequests.get(agent);
+        if (pending?.ids) pending.ids.add(message.id);
+        else this.startRequests.set(agent, { turn, ids: new Set([message.id]) });
       }
     });
     on('agent/status', ({ agent, status }) => {
-      if (status !== 'running') this.nativeClaims.delete(agent);
+      if (status !== 'running') this.startRequests.delete(agent);
     });
     on('agent/inbox/discarded', ({ agent, message }) => {
       const run = this.state.board(agent.id)?.runs?.at(-1);
@@ -279,7 +285,7 @@ export class SwarmHost {
 
   async failKickoff(rootId, messageId) {
     await this.endTask(rootId, 'failed', messageId);
-    this.log('warn', `task kickoff was not confirmed for ${rootId}; send the brief again in a Swarm mode session`);
+    this.log('warn', `task kickoff was not confirmed for ${rootId}; request collaboration again in Swarm mode`);
   }
 
   canStartInMode(agent) {
@@ -296,26 +302,24 @@ export class SwarmHost {
 
   async preStep(payload, next) {
     const agent = payload?.agent;
-    const claimed = agent && this.nativeClaims.get(agent);
-    if (claimed) this.nativeClaims.delete(agent);
     let decision = await next();
     if (!agent || this.disposed) return decision;
-    if (claimed && payload.signal?.aborted) return { kind: 'reject' };
-    if (claimed && decision?.kind === 'enter') {
-      const retained = new Set(decision.messages?.map(m => m.id));
-      const message = payload.messages?.find(m => claimed.ids.has(m.id) && retained.has(m.id));
-      const task = taskBrief(message, this.state.board(agent.id)?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes);
-      if (!task || claimed.turn !== payload.turn || !this.canStartInMode(agent)) {
-        // Tool and system prompt were already assembled with the coordinator role.
-        // Do not enter a model step under that role without a bound task.
-        return { kind: 'reject' };
-      }
-      this.startingTasks.add(agent.id);
-      try {
-        await this.state.startTask(agent, task, message.id, { native: true });
-        if (payload.signal?.aborted) await this.endTask(agent.id, 'failed', message.id);
-      } finally {
-        this.startingTasks.delete(agent.id);
+    const request = this.startRequests.get(agent);
+    if (request) {
+      if (request.turn !== payload.turn || decision?.kind !== 'enter' || payload.signal?.aborted) {
+        this.startRequests.delete(agent);
+      } else if (request.ids) {
+        this.startRequests.delete(agent);
+        // Bind only actual, retained human input. A policy that removes it
+        // revokes start; it need not block an otherwise ordinary model step.
+        const retained = new Map(decision.messages?.filter(m => m.role === 'user' && m.source?.kind === 'user').map(m => [m.id, m]));
+        const message = payload.messages?.findLast(m => request.ids.has(m.id) && retained.has(m.id));
+        // If middleware redacted the text in place under the same ID, only the
+        // version admitted to the model may become a persisted board brief.
+        const task = taskBrief(retained.get(message?.id), this.state.board(agent.id)?.limits?.maxPlanBytes ?? DEFAULT_LIMITS.maxPlanBytes);
+        if (task && this.canStartInMode(agent)) {
+          this.startRequests.set(agent, { turn: request.turn, task, messageId: message.id, signal: payload.signal });
+        }
       }
     }
     const entry = this.state.resolve(agent);
@@ -836,8 +840,34 @@ export class SwarmHost {
     return !excluded || excluded !== board.runs?.at(-1)?.messageId;
   }
 
+  canOfferStart(agent) {
+    const request = this.startRequests.get(agent);
+    return !!request && !request.signal?.aborted && this.canStartInMode(agent);
+  }
+
   canOfferSwarmTool(agent) {
-    return this.canUseSwarmTool(agent) || this.nativeClaims.has(agent) && this.canStartInMode(agent);
+    return this.canUseSwarmTool(agent) || this.canOfferStart(agent);
+  }
+
+  async startCollaboration(agent, signal) {
+    const request = this.startRequests.get(agent);
+    if (signal?.aborted || request?.signal?.aborted) throw failure('CANCELLED', 'swarm start was cancelled');
+    if (!request?.task || !this.canStartInMode(agent)) {
+      throw failure('CLOSED', 'start requires an accepted human request in an idle Swarm mode session');
+    }
+    // Guard the durable write: a concurrent start cannot open a second run,
+    // and finish cannot report success while this run is being admitted.
+    this.startingTasks.add(agent.id);
+    try {
+      await this.state.startTask(agent, request.task, request.messageId, { native: true });
+      if (this.startRequests.get(agent) === request) this.startRequests.delete(agent);
+      if (signal?.aborted || request.signal?.aborted) {
+        await this.endTask(agent.id, 'failed', request.messageId);
+        throw failure('CANCELLED', 'swarm start was cancelled');
+      }
+    } finally {
+      this.startingTasks.delete(agent.id);
+    }
   }
 
   canUseSwarmTool(agent) {

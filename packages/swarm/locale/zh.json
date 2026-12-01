@@ -1,1 +1,1 @@
-{"meta":{"title":"Swarm 协作黑板","description":"在根会话发送 /swarm <任务>，由协调者派工、核查并汇总。通过 Helm 黑板查看进度。"}}
+{"meta":{"title":"Swarm 协作黑板","description":"新建会话时选择 Mode → swarm mode，像平常一样聊天。普通问题由主代理直接回答；适合分工或需要独立核验时才请成员协作。你也可以明确要求使用 Swarm，在 Helm 黑板查看进度。"}}

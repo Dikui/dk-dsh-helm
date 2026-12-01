@@ -171,27 +171,76 @@ const claim = (rt, message, agent = rt.root, turn = 1) =>
 const propose = (rt, messages, { agent = rt.root, turn = 1, decision = { kind: 'enter', messages }, signal } = {}) =>
   rt.host.preStep({ agent, messages, turn, signal }, async () => decision);
 
-// Small/regression: the native Mode opens one board for the original human turn.
-test('Swarm Mode offers coordination on the original task turn without enqueueing another message', async t => {
-  const rt = await commandHarness(t, { preset: 'swarm' });
+function swarmTool(rt) {
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find(e => e.definition.name === 'swarm');
-  const task = 'finish the audit\nInclude evidence';
-  const message = human('task', task);
-  message.content.push({ type: 'image', data: 'synthetic-image' });
-  assert.equal(tool.opts.when({ agent: rt.root }), false);
-  assert.equal(rt.state.board('root'), null);
+  const { definition, opts } = rt.tools.find(e => e.definition.name === 'swarm');
+  return {
+    parameters: definition.parameters,
+    offered: (agent = rt.root) => opts.when({ agent }),
+    execute: (args, context = {}) => definition.execute(args, { agent: rt.root, ...context }),
+  };
+}
+
+const endTurn = rt => rt.events.find(e => e.name === 'agent/status').handler({ agent: rt.root, status: 'idle' });
+
+test('Swarm Mode can answer directly: claim and accepted pre-step do not open a board', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const tool = swarmTool(rt);
+  const message = human('question', 'What does an empty array mean?');
+  assert.equal(tool.offered(), false);
   claim(rt, message);
-  assert.equal(tool.opts.when({ agent: rt.root }), true);
-  assert.match(rt.sections[0].text({ agent: rt.root }), /coordinator/);
-  assert.equal(rt.state.board('root'), null, 'the claim alone does not create a board');
+  assert.equal(tool.offered(), true, 'tool assembly happens before pre-step');
+  assert.equal((await tool.execute({ action: 'start' })).ok, false, 'claim alone is not permission');
+  assert.deepEqual(await propose(rt, [message]), { kind: 'enter', messages: [message] });
+  for (const args of [{ action: 'add', name: 'scout', prompt: 'read the inputs' }, { action: 'status' }]) {
+    assert.equal((await tool.execute(args)).ok, false, args.action);
+  }
+  endTurn(rt); // The model answered without starting a run.
+  assert.equal(tool.offered(), false);
+  assert.equal((await tool.execute({ action: 'start' })).ok, false);
+  assert.deepEqual(rt.state.roots(), []);
+  assert.deepEqual(rt.spawns, []);
+  assert.deepEqual(rt.root.followups, []);
+});
+
+test('Swarm Mode start uses the accepted human brief, even after another step of the same turn', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const tool = swarmTool(rt);
+  assert.ok(tool.parameters.properties.action.enum.includes('start'));
+  assert.equal(Object.hasOwn(tool.parameters.properties, 'task'), false, 'the model must not rewrite the admitted brief');
+  const message = human('task', '  finish the audit');
+  message.content.push({ type: 'image', data: 'synthetic-image' }, { type: 'text', text: 'Include evidence.' });
+  claim(rt, message);
   assert.deepEqual((await propose(rt, [message])).messages, [message]);
+  // A normal tool call may precede the decision to delegate. The next model step has no new claim.
+  assert.equal(tool.offered(), true);
+  assert.deepEqual(await propose(rt, []), { kind: 'enter', messages: [] });
+  assert.equal(rt.state.board('root'), null);
+  const started = await tool.execute({ action: 'start' });
+  assert.equal(started.ok, true, started.message);
   const board = rt.state.board('root');
   assert.equal(board.runStatus, 'running');
-  assert.equal(board.runs[0].messageId, message.id);
-  assert.equal(board.runs[0].task, task);
-  assert.equal(rt.root.followups.length, 0);
-  assert.equal(rt.host.canUseSwarmTool(rt.root), true);
+  assert.deepEqual(board.runs.map(r => [r.messageId, r.task]), [['task', '  finish the audit\nInclude evidence.']]);
+  const initialRuns = structuredClone(board.runs);
+  await tool.execute({ action: 'start' });
+  assert.deepEqual(rt.state.board('root').runs, initialRuns, 'a repeated start cannot replace or append a run');
+  const dispatch = await tool.execute({ action: 'add', name: 'reviewer', prompt: 'Check the outputs' });
+  assert.equal(dispatch.ok, true, dispatch.message);
+  assert.equal(rt.state.member('root', dispatch.member.sessionId).status, 'active');
+  assert.deepEqual(rt.root.followups, [], 'starting does not enqueue a duplicate kickoff');
+});
+
+test('Swarm Mode stores only the accepted text when middleware redacts a claimed message in place by ID', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const tool = swarmTool(rt);
+  const original = human('review', 'Review note: PRIVATE-MARKER');
+  const accepted = human(original.id, 'Review note: [redacted]');
+  claim(rt, original);
+  await propose(rt, [original], { decision: { kind: 'enter', messages: [accepted] } });
+  assert.equal((await tool.execute({ action: 'start' })).ok, true);
+  const board = rt.store.get(boardKey('root'));
+  assert.deepEqual(board.runs.map(r => [r.messageId, r.task]), [[accepted.id, 'Review note: [redacted]']]);
+  assert.ok(!JSON.stringify(board).includes('PRIVATE-MARKER'));
 });
 
 test('Swarm Mode never launches from another preset, a worker or a synthetic notice', async t => {
@@ -199,78 +248,134 @@ test('Swarm Mode never launches from another preset, a worker or a synthetic not
   const swarm = await commandHarness(t, { preset: 'swarm' });
   const child = fakeAgent('child');
   swarm.agents.set(child.id, child);
-  for (const [rt, agent, message] of [[ordinary, ordinary.root, human('ordinary','hello')],
-    [swarm, child, human('worker', 'hello')], [swarm, swarm.root, makeMessage('notice')],
-    [swarm, swarm.root, human('empty', ' ')]] ) {
+  const standardTool = swarmTool(ordinary), modeTool = swarmTool(swarm);
+  for (const [rt, tool, agent, message] of [[ordinary, standardTool, ordinary.root, human('ordinary', 'hello')],
+    [swarm, modeTool, child, human('worker', 'hello')], [swarm, modeTool, swarm.root, makeMessage('notice')],
+    [swarm, modeTool, swarm.root, human('empty', ' ')]] ) {
     claim(rt, message, agent);
-    assert.equal(rt.host.canOfferSwarmTool(agent), false);
+    assert.equal(tool.offered(agent), false);
     await propose(rt, [message], { agent });
+    assert.equal((await tool.execute({ action: 'start' }, { agent })).ok, false);
     assert.deepEqual(rt.state.roots(), []);
   }
 });
 
-test('a removed, rejected or canceled human message never starts a Swarm board', async t => {
+test('Swarm Mode cannot start from an unclaimed, removed, rejected or canceled input', async t => {
   const rt = await commandHarness(t, { preset: 'swarm' });
+  const tool = swarmTool(rt);
   const message = human('original', 'do work');
-  for (const opts of [{ decision: { kind: 'enter', messages: [human('replacement', 'different work')] } },
-    { decision: { kind: 'reject' } }, { signal: AbortSignal.abort() }]) {
-    claim(rt, message);
-    const decision = await propose(rt, [message], opts);
-    assert.equal(decision.kind, 'reject');
+  const denied = async () => {
+    assert.equal((await tool.execute({ action: 'start' })).ok, false);
     assert.equal(rt.state.board('root'), null);
-    assert.equal(rt.host.canOfferSwarmTool(rt.root), false);
+  };
+  await propose(rt, [message]); // Input without the matching inbox claim cannot grant permission.
+  await denied();
+  for (const decision of [{ kind: 'enter', messages: [human('replacement', 'different work')] }, { kind: 'reject' }]) {
+    claim(rt, message);
+    assert.deepEqual(await propose(rt, [message], { decision }), decision, 'ordinary middleware still decides entry');
+    await denied();
   }
+  claim(rt, message);
+  await propose(rt, [message], { signal: AbortSignal.abort() });
+  await denied();
+  const acceptedTurn = new AbortController();
+  claim(rt, message);
+  await propose(rt, [message], { signal: acceptedTurn.signal });
+  acceptedTurn.abort();
+  await denied(); // Even an executor with its own signal cannot start a canceled turn.
+  claim(rt, message);
+  await propose(rt, [message]);
+  assert.equal((await tool.execute({ action: 'start' }, { signal: AbortSignal.abort() })).ok, false, 'cancel before execute');
+  assert.equal(rt.state.board('root'), null);
 });
 
-// Small/regression: finishing the run must not switch the session out of Swarm Mode.
-test('Swarm Mode starts the next human task on the same board after finish', async t => {
+test('Swarm Mode never lends an earlier turn’s accepted brief to a later model step', async t => {
   const rt = await commandHarness(t, { preset: 'swarm' });
-  registerSwarmTools(rt.host);
-  const tool = rt.tools.find(e => e.definition.name === 'swarm');
+  const tool = swarmTool(rt);
+  const question = human('question', 'Check the inputs');
+  claim(rt, question);
+  await propose(rt, [question]);
+  await propose(rt, [], { turn: 2 }); // New turn, no fresh human claim, no intervening idle event.
+  assert.equal((await tool.execute({ action: 'start' })).ok, false);
+  assert.equal(rt.state.board('root'), null);
+
+  const next = human('next', 'Check the outputs');
+  claim(rt, next, rt.root, 3);
+  await propose(rt, [next], { turn: 3 });
+  const notice = makeMessage('Wake up');
+  claim(rt, notice, rt.root, 4);
+  assert.equal(tool.offered(), false, 'the new synthetic claim cannot reuse old permission during tool assembly');
+  await propose(rt, [notice], { turn: 4 });
+  assert.equal((await tool.execute({ action: 'start' })).ok, false);
+  assert.equal(rt.state.board('root'), null);
+});
+
+test('Swarm Mode preserves the running brief on follow-up and returns to on-demand start after finish', async t => {
+  const rt = await commandHarness(t, { preset: 'swarm' });
+  const tool = swarmTool(rt);
   const first = human('first', 'review the inputs');
   claim(rt, first);
   await propose(rt, [first]);
+  assert.equal((await tool.execute({ action: 'start' })).ok, true);
   const detail = human('detail', 'also check empty inputs');
   claim(rt, detail, rt.root, 2);
   assert.deepEqual((await propose(rt, [detail], { turn: 2 })).messages, [detail]);
-  assert.equal(rt.host.view('root').runNumber, 1);
-  assert.equal((await rt.run('finish')).kind, 'success');
-  assert.equal(tool.opts.when({ agent: rt.root }), false);
+  await tool.execute({ action: 'start' });
+  assert.deepEqual(rt.state.board('root').runs.map(r => r.messageId), [first.id]);
+  assert.equal((await tool.execute({ action: 'finish' })).ok, true);
+  assert.equal(tool.offered(), false);
+  assert.equal((await tool.execute({ action: 'start' })).ok, false, 'even the running follow-up is not permission to reopen');
+
+  const question = human('question', 'what did we learn?');
+  claim(rt, question, rt.root, 3);
+  assert.deepEqual((await propose(rt, [question], { turn: 3 })).messages, [question]);
+  endTurn(rt); // A direct answer after finish leaves the previous run and its history intact.
+  assert.equal(rt.host.view('root').runStatus, 'finished');
+  assert.deepEqual(rt.state.board('root').runs.map(r => r.messageId), [first.id]);
 
   const second = human('second', 'review the outputs');
-  claim(rt, second, rt.root, 3);
-  assert.equal(tool.opts.when({ agent: rt.root }), true);
-  assert.match(rt.sections[0].text({ agent: rt.root }), /coordinator/);
-  assert.deepEqual((await propose(rt, [second], { turn: 3 })).messages, [second]);
+  claim(rt, second, rt.root, 4);
+  assert.equal(tool.offered(), true);
+  assert.deepEqual((await propose(rt, [second], { turn: 4 })).messages, [second]);
+  assert.equal((await tool.execute({ action: 'start' })).ok, true);
   assert.deepEqual(rt.state.board('root').runs.map(r => [r.messageId, r.status]), [['first', 'finished'], ['second', undefined]]);
-  const status = await tool.definition.execute({ action: 'status' }, { agent: rt.root });
+  const status = await tool.execute({ action: 'status' });
   assert.equal(status.ok, true);
   assert.equal(status.view.currentTask, 'review the outputs');
   assert.equal(status.view.runNumber, 2);
-  const dispatch = await tool.definition.execute({ action: 'add', name: 'reviewer', prompt: 'Check the outputs' }, { agent: rt.root });
-  assert.equal(dispatch.ok, true);
-  assert.equal(rt.state.member('root', dispatch.member.sessionId).status, 'active');
+  assert.equal((await tool.execute({ action: 'finish' })).ok, true);
+  assert.equal((await tool.execute({ action: 'start' })).ok, false, 'start consumes the original permission, even in the same turn');
+  assert.equal(rt.host.view('root').runNumber, 2);
 });
 
 // Small/regression: a restored inbox may replay the old kickoff alongside a fresh human message.
 test('Swarm Mode never uses a completed task message to start another run', async t => {
   const rt = await commandHarness(t, { preset: 'swarm' });
   const first = human('original', 'check inventory');
+  const tool = swarmTool(rt);
   claim(rt, first);
   await propose(rt, [first]);
+  assert.equal((await tool.execute({ action: 'start' })).ok, true);
   await rt.host.finish('root');
   const restored = await reopen(t, rt.store.get(boardKey('root')), [], { preset: 'swarm' });
-  claim(restored, makeMessage('previous run ended'));
-  claim(restored, first);
-  assert.equal(restored.host.canOfferSwarmTool(restored.root), false);
-  await propose(restored, [first]);
+  const restoredTool = swarmTool(restored);
+  const notice = makeMessage('previous run ended');
+  for (const m of [first, notice]) claim(restored, m);
+  assert.equal(restoredTool.offered(), false);
+  await propose(restored, [first, notice]);
+  assert.equal((await restoredTool.execute({ action: 'start' })).ok, false);
   assert.equal(restored.host.view('root').runStatus, 'finished');
 
-  // Same text is legitimate new input; identity, not the brief, binds a run.
-  const fresh = human('new-request', 'check inventory');
-  for (const m of [first, fresh]) claim(restored, m, restored.root, 2);
-  await propose(restored, [first, fresh], { turn: 2 });
-  assert.deepEqual(restored.state.board('root').runs.map(r => r.messageId), [first.id, fresh.id]);
+  // Bind the latest retained human claim, ignoring removed inputs, historical IDs and notices.
+  // Matching the completed task text with a fresh ID is legitimate.
+  const draft = human('draft', 'count boxes'), fresh = human('new-request', 'check inventory');
+  const removed = human('removed', 'discard this draft');
+  const messages = [draft, fresh, first, notice, removed];
+  for (const m of messages) claim(restored, m, restored.root, 2);
+  await propose(restored, messages, { turn: 2, decision: { kind: 'enter', messages: [draft, fresh, first, notice] } });
+  assert.equal((await restoredTool.execute({ action: 'start' })).ok, true);
+  assert.deepEqual(restored.state.board('root').runs.map(r => [r.messageId, r.task]),
+    [[first.id, 'check inventory'], [fresh.id, 'check inventory']]);
 });
 
 // Build boards persisted by 0.0.13 without running the removed launcher.

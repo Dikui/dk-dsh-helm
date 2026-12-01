@@ -78,6 +78,7 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const promptText = async agent => (await ctx.systemPrompt.assemble(assembleContextFor(agent, signal)))
       .sections.map(section => section.text).join('\n');
     provide('subagents', subagents);
+    provide('agentPresets', { presetForSession: session => session === root.session ? 'swarm' : 'standard' });
     provide('workingDirectory', { ensure: async () => process.cwd(), get: () => process.cwd() });
     provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] });
     try {
@@ -127,12 +128,28 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
 
     const objective = '核对库存 SKU-XyZ，分别检查输入与输出';
     const ordinaryPrompt = await runtimeCtx.promptText(root);
-    const launch = await command(root, `/swarm ${objective}`);
-    assert.equal(launch.kind, 'success', launch.text);
-    assert.deepEqual(root.turns.map(turn => ({ role: turn.role, content: turn.content })), [
-      { role: 'user', content: [{ type: 'text', text: objective }] },
-    ]);
+    assert.equal((await command(root, `/swarm ${objective}`)).kind, 'error', 'slash input is not a task launcher');
+    const { agentEvents } = require('@deepseek-ai/dsh-agent');
+    const events = agentEvents(runtimeCtx.ctx, root);
+    const message = { id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: objective }] };
+    const messages = [message];
+    // Match the loop: claim before tool assembly, accept input in pre-step, then execute through the real registry.
+    events.emit('agent/inbox/claimed', { message, turn: 1 });
+    assert.deepEqual(await toolNames(root), ['swarm']);
+    const routingPrompt = await runtimeCtx.promptText(root);
+    assert.notEqual(routingPrompt, ordinaryPrompt);
+    assert.match(routingPrompt, /(?:yourself|directly)[^.]*by default|by default[^.]*(?:yourself|directly)/i);
+    assert.match(routingPrompt, /action\s+start/i, 'offer an explicit way to start when teamwork is appropriate');
+    assert.ok(!routingPrompt.includes(objective), 'the claimed brief stays in user input');
+    const decision = await events.waterfall('agent/pre-step',
+      { messages, turn: 1, step: 1, signal }, async () => ({ kind: 'enter', messages }));
+    assert.deepEqual(decision.messages, messages);
+    assert.equal((await command(root, '/swarm view')).kind, 'error', 'accepted input alone does not create a board');
+    const started = await invoke(root, 'swarm', { action: 'start' });
+    assert.equal(started.value?.ok, true, JSON.stringify(started));
+    assert.deepEqual(root.turns, [], 'a model start uses the accepted input, not a synthetic kickoff');
     const leadPrompt = await runtimeCtx.promptText(root);
+    assert.notEqual(leadPrompt, routingPrompt, 'starting the run replaces the optional routing policy with coordination');
     assert.notEqual(leadPrompt, ordinaryPrompt, 'the root receives a distinct coordinator role');
     assert.match(leadPrompt, /coordinat|orchestrat/i);
     assert.match(leadPrompt, /board post.*(?:sequence|number)/i, 'text-only evidence has a review path that does not require writing files');
@@ -141,13 +158,6 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const taskView = JSON.parse((await command(root, '/swarm view')).text);
     assert.equal(taskView.currentTask, objective, 'inspect the requested goal even before any member joins');
     assert.deepEqual(await toolNames(root), ['swarm']);
-    // Match the installed loop: resolve role/tools, then deliver claimed input
-    // through the scoped pre-step middleware before making any model tool calls.
-    const { agentEvents } = require('@deepseek-ai/dsh-agent');
-    const messages = [root.turns[0]];
-    const decision = await agentEvents(runtimeCtx.ctx, root).waterfall('agent/pre-step',
-      { messages, turn: 1, step: 1, signal }, async () => ({ kind: 'enter', messages }));
-    assert.deepEqual(decision.messages, messages);
     // Optional capabilities never turn a missing sandbox/route into shared or inherited dispatch.
     assert.equal((await command(root, '/swarm add blocked --worktree -- do not spawn')).kind, 'error');
     const deniedRoute = await invoke(root, 'swarm', { action: 'add', name: 'blocked', prompt: 'do not spawn', modelRoute: { provider: 'unavailable', model: 'm' } });

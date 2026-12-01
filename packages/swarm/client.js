@@ -9,11 +9,11 @@ window.__ModuleLoader__.load({
     };
     Object.assign(dictionaries.en, {
       running:'Swarm running', queued:'Swarm queued', history:'Swarm history', openBoard:'Open the Helm board', currentTask:'Current task',
-      launchReady:'Start a new session, select swarm mode in the Mode menu, and send a task with a text brief.',
+      launchReady:'No board yet. In a new session, choose Mode → swarm mode and chat normally. The lead answers directly and brings in teammates when independent work or a second check would help, or when you ask for Swarm.',
       finish:'Finish Swarm', finishConfirm:'Finish this Swarm run?', finishImpact:'This stops teammates and cancels pending dispatches. The board is kept and the lead’s chat is not interrupted.',
-      cancel:'Cancel', finishing:'Finishing…', finished:'Run finished. The board is kept. In Swarm mode, send the next task in this chat.', startupFailed:'Swarm did not start. Send the brief again in a Swarm mode session.',
+      cancel:'Cancel', finishing:'Finishing…', finished:'Run finished. The board is kept. In Swarm mode you can keep chatting here; teammates join again only when needed or requested.', startupFailed:'Swarm did not start. To try again, ask the lead to use Swarm in a swarm mode session.',
       finishFailed:'Could not finish Swarm.', finishPartial:'Some teammates or pending dispatches could not be stopped. The run is still open. Retry Finish Swarm.',
-      followUp:'Send a regular chat message to update the lead. It is not automatically broadcast to teammates.',
+      followUp:'Ask the lead a follow-up question or add instructions in chat. Your message is not automatically broadcast to teammates.',
       modelOptions:'Model candidates', options:'Model candidates', candidatePool:'Candidate pool',
       manualInvalid:'Provider and model are required.', manualDuplicate:'That route is already selected.', added:'Added.',
       modelOptionsHint:'Pick the routes the Helm panel offers to the Swarm lead. This list is a candidate pool, not an authorization; dispatch still checks this Session\'s subagent model policy.',
@@ -29,11 +29,11 @@ window.__ModuleLoader__.load({
     });
     Object.assign(dictionaries.zh, {
       running:'Swarm 运行中', queued:'Swarm 待启动', history:'Swarm 历史', openBoard:'打开 Helm 看板', currentTask:'本轮任务',
-      launchReady:'新建会话，在 Mode 菜单选择 swarm mode，然后发送带文字说明的任务。',
+      launchReady:'还没有黑板。新建会话时选择 Mode → swarm mode，即可像平常一样聊天。主代理直接回答普通问题；任务适合分工、需要独立核验或你要求使用 Swarm 时，才请成员协作。',
       finish:'结束协作', finishConfirm:'结束本轮 Swarm？', finishImpact:'成员将停止，待派工会取消。黑板会保留，协调者的聊天不会被中断。',
-      cancel:'取消', finishing:'正在结束…', finished:'本轮已结束，黑板已保留。若当前是 swarm mode，直接在这里发送下一项任务即可。', startupFailed:'Swarm 未能启动。请在 swarm mode 会话里重新发送任务。',
+      cancel:'取消', finishing:'正在结束…', finished:'本轮已结束，黑板已保留。在 swarm mode 下，你可以留在这里继续聊天；需要协作或你明确要求时才会再开一轮。', startupFailed:'Swarm 未能启动。要重试，请在 swarm mode 会话里告诉主代理你希望使用 Swarm。',
       finishFailed:'无法结束协作。', finishPartial:'有成员或待派工未能停止，本轮仍未结束。可以重试「结束协作」。',
-      followUp:'直接在聊天里补充要求，消息会发给协调者，不会自动广播给成员。',
+      followUp:'可以直接在聊天里向主代理追问或补充要求，消息不会自动广播给成员。',
       modelOptions:'模型候选', options:'模型候选', candidatePool:'候选池',
       manualInvalid:'Provider 和 Model 都不能为空。', manualDuplicate:'这条路由已经选中。', added:'已添加。',
       modelOptionsHint:'选择 Helm 提供给 Swarm lead 的候选路由。它只是候选清单，不是授权；实际派发仍按本 Session 的子智能体模型策略校验。',

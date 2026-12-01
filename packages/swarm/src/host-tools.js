@@ -85,7 +85,7 @@ function memberLine(member) {
 
 export function formatStatus(view) {
   const lines = [`Swarm "${view.title}" — seq ${view.seq}`];
-  if (view.runStatus === 'failed') lines.push('Task startup failed. Send the brief again in a Swarm mode session.');
+  if (view.runStatus === 'failed') lines.push('Task startup failed. Ask the lead to retry collaboration in Swarm mode.');
   if (view.currentTask) lines.push(`Running task: ${view.currentTask}`);
   else if (view.plan?.goal) lines.push(`Goal: ${view.plan.goal}`);
   lines.push(`Members: ${view.counts.members} (${view.counts.active} active worker${view.counts.active === 1 ? '' : 's'})`);
@@ -109,12 +109,13 @@ export function registerSwarmTools(host) {
     {
       name: 'swarm',
       description:
-        'Swarm coordinator control. For an explicit task, delegate technical work to named workers first: separate ownership, dispatch scoped briefs with acceptance criteria, and arrange independent review. Actions: status, add (native teammate; optional routed model and isolated checkout), merge (explicit delivery), kill, finish (stop the run, retain history), pause, resume, title, goal, plan, post, reconcile, channel-create, channel-list, channel-archive, channel-subscribe, channel-unsubscribe. Members use post_message/read_board/swarm_wait instead.',
+        'Manage optional team collaboration. For ordinary work answer directly without this tool. When a team is useful or explicitly requested, use start (no arguments besides action) for the current human request, then add named workers. All other actions require an active team: status, add (optional routed model and isolated checkout), merge, kill, finish (stop the run, retain history), pause, resume, title, goal, plan, post, reconcile, channel-create, channel-list, channel-archive, channel-subscribe, channel-unsubscribe. Members use post_message/read_board/swarm_wait instead.',
       parameters: schema(
         {
           action: {
             type: 'string',
             enum: [
+              'start',
               'status',
               'add',
               'merge',
@@ -165,6 +166,11 @@ export function registerSwarmTools(host) {
       isConcurrencySafe: false,
       async execute(args, exec) {
         try {
+          if (args.action === 'start') {
+            await host.startCollaboration(exec.agent, exec.signal);
+            return { ok: true, message: 'Team run started. Use swarm action add to dispatch the work.' };
+          }
+          if (host.canOfferStart(exec.agent)) throw failure('CLOSED', 'no active swarm; use start first only if this request needs a team');
           const entry = host.ensureRoot(exec.agent);
           await host.activateRoot(exec.agent);
           // A previously resolved tool set can outlive finish. From this check

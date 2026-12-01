@@ -40,9 +40,9 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
       inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
   t.after(()=>{ui.close();disposers.reverse().forEach(fn=>fn?.());assert.equal(defs.length,0);assert.equal(slots.length,0);});
   const tree=()=>ui.render(panel);
-  function mount(sessionId='root-A') {
+  function mount(sessionId='root-A', locale) {
     const [spec,Body]=slots[0];
-    panel=Body({...spec.inject(sessionId),t:k=>k});
+    panel=Body({...spec.inject(sessionId),t:k=>locale?dictionaries[locale][k]:k});
     tree();
   }
   function mountStatus(sessionId='root-A', subagent=null) {
@@ -97,6 +97,18 @@ test('a reopened board shows this run’s task before any plan; finishing restor
   await h.tick(1500);await h.reply(delta('b','a',null,{currentTask:'Reopened task',plan}));
   assert.match(h.text(),/Reopened task/);assert.doesNotMatch(h.text(),/First task|Last goal/);
   await h.tick(1500);await h.reply(delta('c','b',null,{plan,runStatus:'finished'}));assert.match(h.text(),/Last goal/);assert.doesNotMatch(h.text(),/Reopened task/);
+});
+
+// Small/spec: on-demand Swarm uses the same chat before the first run and after finish.
+for (const [locale, direct, onRequest, continueChat] of [
+  ['en', /answers directly/i, /ask for Swarm/i, /keep chatting here.*when needed or requested/i],
+  ['zh', /直接回答普通问题/, /要求使用 Swarm/, /这里继续聊天.*才会再开一轮/],
+]) test(`the ${locale} Helm overview explains on-demand collaboration when no run is active`,async t=>{
+  const h=harness(t);h.mount('root-A',locale);
+  await h.reply({kind:'empty'});
+  assert.match(h.text(),direct);assert.match(h.text(),onRequest);
+  await h.tick(3000);await h.reply(snapshot('past',{runStatus:'finished',runNumber:1}));
+  assert.match(h.text(),continueChat);
 });
 
 test('an empty board polls in 3s; a live board checks its cursor in 1.5s without updating React on unchanged',async t=>{

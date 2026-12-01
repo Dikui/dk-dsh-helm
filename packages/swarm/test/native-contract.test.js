@@ -109,14 +109,29 @@ test('documented management verbs and aliases never launch a coordinator turn', 
   assert.deepEqual(launches, []);
 });
 
-// Small/spec: native Mode launch; prior task syntax and the literal escape hatch are not commands.
-test('legacy slash task input is refused without launching a coordinator turn', async () => {
+// Small/spec: on-demand Swarm leaves ordinary chat available without a board.
+test('management help distinguishes a regular question from a request for teammates', async () => {
+  let command;
+  registerSwarmCommands({ctx:{commands:{register: def => { command = def; }}}, state:{resolve: () => null}});
+  const run = rawInput => command.handler({agent:{id:'lead'}, rawInput});
+  const help = await run('help');
+  assert.match(help.text, /answers ordinary questions directly/i);
+  assert.match(help.text, /explicit request to use Swarm/i);
+  const status = await run('status');
+  assert.equal(status.kind, 'error');
+  assert.match(status.text, /ask the lead to use Swarm/i);
+});
+
+// Small/spec: in on-demand Swarm, a team request belongs in chat, not in a slash command.
+test('legacy slash task input points to a regular chat request instead of launching a run', async () => {
   let command;
   registerSwarmCommands({ ctx: { commands: { register: def => { command = def; } } },
     startTask: () => assert.fail('slash input must not launch') });
   for (const rawInput of ['write the report', '-- finish the documentation', 'run task']) {
     const result = await command.handler({ agent: { id: 'lead' }, rawInput });
     assert.equal(result.kind, 'error');
+    assert.match(result.text, /regular chat message/i);
+    assert.match(result.text, /ask the lead to use Swarm/i);
     assert.match(result.text, /swarm mode in the Mode menu/);
   }
 });
