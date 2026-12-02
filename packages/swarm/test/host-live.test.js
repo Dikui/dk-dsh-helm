@@ -36,9 +36,8 @@ function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = 
   }));
   async function call(path, data, admitted = owner, abort = signal, method = 'POST') {
     peer = admitted;
-    const origin = `http://${host}`;
-    const request = new Request(new URL(path, origin), { method,
-      headers: { host, origin, 'content-type': 'application/json' }, body: JSON.stringify(data), signal: abort });
+    const request = new Request(new URL(path, 'http://localhost'), { method,
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal: abort });
     return (await routes.get(`${method} ${path}`)(request)).json();
   }
   return {
@@ -84,6 +83,7 @@ test('status reports only an explicitly running root, without reading posts or l
 // Small/regression (#1): deployment settings are not a second identity check.
 for (const [deployment, config] of [
   ['bind IP without trusted hosts', { host: '192.0.2.1' }],
+  ['IPv6 bind IP without trusted hosts', { host: '2001:db8::1' }],
   ['configured trusted hosts', { allowsRemoteAuthorities: true }],
 ]) {
   test(`admitted browser owner can use the Helm routes: ${deployment}`, async () => {
