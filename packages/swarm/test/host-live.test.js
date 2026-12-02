@@ -1,8 +1,9 @@
-// Swarm sidebar read-only RPC contract (small/spec, installed-runtime medium/spec).
+// Helm HTTP route contracts (small/spec, installed-runtime medium/spec).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { registerSwarmLive } from '../src/host-live.js';
+import { registerSwarmLive, registerSwarmModelOptions } from '../src/host-live.js';
+import { createModelOptions } from '../src/model-options.js';
 
 const signal = new AbortController().signal;
 const payload = { sessionId: 'root', cursor: null };
@@ -21,20 +22,31 @@ function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = 
   const routes = new Map();
   let peer;
   const owner = { principal: { kind: 'owner' } };
-  registerSwarmLive({ state, finish, ctx: { inject(_, apply) {
+  const ctx = { inject(_, apply) {
     apply({ webServer: { host }, connection: { browserPeer: owner, allowsRemoteAuthorities,
-      admit: () => ({ peer }), fetch: { register(route) { routes.set(route.path, route.fetch); } } } });
-  } } });
-  async function call(path, data, admitted = owner, abort = signal) {
+      admit: () => ({ peer }), fetch: { register({ path, methods, fetch }) {
+        for (const method of methods) routes.set(`${method} ${path}`, fetch);
+      } } } });
+  } };
+  registerSwarmLive({ state, finish, ctx });
+  // Replace profile storage with an isolated record for model-options GET/POST.
+  let record;
+  registerSwarmModelOptions({ ctx }, createModelOptions({
+    get: () => record, transact: (_key, update) => { record = update().state; },
+  }));
+  async function call(path, data, admitted = owner, abort = signal, method = 'POST') {
     peer = admitted;
-    const request = new Request(`http://localhost${path}`, { method: 'POST',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal: abort });
-    return (await routes.get(path)(request)).json();
+    const origin = `http://${host}`;
+    const request = new Request(new URL(path, origin), { method,
+      headers: { host, origin, 'content-type': 'application/json' }, body: JSON.stringify(data), signal: abort });
+    return (await routes.get(`${method} ${path}`)(request)).json();
   }
   return {
     read: (data = payload, ...rest) => call('/api/dk-swarm/liveView', data, ...rest),
     status: (data, ...rest) => call('/api/dk-swarm/status', data, ...rest),
     finish: (data, ...rest) => call('/api/dk-swarm/finish', data, ...rest),
+    getOptions: admitted => call('/api/dk-swarm/model-options', undefined, admitted, signal, 'GET'),
+    saveOptions: (data, ...rest) => call('/api/dk-swarm/model-options', data, ...rest),
   };
 }
 
@@ -69,20 +81,35 @@ test('status reports only an explicitly running root, without reading posts or l
   assert.deepEqual(await status({ sessionId: 'root' }), history);
 });
 
-test('LiveShare, API owners and remotely exposed Hosts cannot look up any board', async () => {
+// Small/regression (#1): deployment settings are not a second identity check.
+for (const [deployment, config] of [
+  ['bind IP without trusted hosts', { host: '192.0.2.1' }],
+  ['configured trusted hosts', { allowsRemoteAuthorities: true }],
+]) {
+  test(`admitted browser owner can use the Helm routes: ${deployment}`, async () => {
+    const api = harness({ ...config, finish: () => ({ failed: [] }) });
+    const options = [{ provider: 'sample', model: 'model-a' }];
+    assert.deepEqual({
+      liveView: (await api.read()).ok,
+      status: (await api.status({ sessionId: 'root' })).ok,
+      finish: (await api.finish({ sessionId: 'root', runNumber: 1 })).ok,
+      saveOptions: (await api.saveOptions({ options })).ok,
+      savedOptions: (await api.getOptions()).value?.options,
+    }, { liveView: true, status: true, finish: true, saveOptions: true, savedOptions: options });
+  });
+}
+
+test('LiveShare, API owners and anonymous callers cannot access the Helm routes', async () => {
   const state = { ...fixtureState(), board: () => assert.fail('denied caller read board') };
-  const local = harness({ state });
+  const api = harness({ state });
   for (const peer of [{ principal: { kind: 'share-viewer' } }, { principal: { kind: 'owner' } }, null]) {
-    assert.equal((await local.read(payload, peer)).error.code, 'swarm/forbidden');
-    assert.equal((await local.status({ sessionId: 'root' }, peer)).error.code, 'swarm/forbidden');
+    assert.equal((await api.read(payload, peer)).error.code, 'swarm/forbidden');
+    assert.equal((await api.status({ sessionId: 'root' }, peer)).error.code, 'swarm/forbidden');
+    assert.equal((await api.finish({ sessionId: 'root', runNumber: 1 }, peer)).error.code, 'swarm/forbidden');
+    assert.equal((await api.getOptions(peer)).error.code, 'swarm/forbidden');
+    assert.equal((await api.saveOptions({ options: [{ provider: 'sample', model: 'private' }] }, peer)).error.code, 'swarm/forbidden');
   }
-  for (const config of [{ host: '192.0.2.1' }, { host: '::' }, { host: '::ffff:192.0.2.1' },
-    { host: 'invalid' }, { allowsRemoteAuthorities: true }]) {
-    assert.equal((await harness({ ...config, state }).read()).error.code, 'swarm/forbidden');
-  }
-  for (const host of ['127.0.0.9', '::1', '::ffff:127.0.0.1']) {
-    assert.equal((await harness({ host }).read()).value.kind, 'snapshot');
-  }
+  assert.deepEqual((await api.getOptions()).value.options, []);
 });
 
 test('only the live read shape reaches the board; aborted requests never project it', async () => {
@@ -97,16 +124,22 @@ test('only the live read shape reaches the board; aborted requests never project
   await assert.rejects(read(payload, undefined, AbortSignal.abort()), { name: 'AbortError' });
 });
 
-// Small/spec: finishing from Helm is an owner-only, run-bound operation.
-test('finish only admits a local browser owner and an exact run selector', async () => {
+// Small/spec (#1): broadening owner access must not relax payload validation.
+test('model options reject invalid requests without replacing the saved list', async () => {
+  const api = harness({ host: '192.0.2.1' });
+  const options = [{ provider: 'sample', model: 'model-a' }];
+  await api.saveOptions({ options });
+  assert.equal((await api.saveOptions({ options: [], sessionId: 'root' })).error.code, 'swarm/bad-request');
+  assert.equal((await api.saveOptions({ options: 'bad' })).error.code, 'swarm/invalid-model-options');
+  assert.deepEqual((await api.getOptions()).value.options, options);
+});
+
+// Small/spec: finishing from Helm is a run-bound operation.
+test('finish requires an exact run selector', async () => {
   const calls = [];
   const operation = (id, guard) => { calls.push([id, guard]); return { failed: ['teammate still active'] }; };
   const { finish } = harness({ finish: operation });
   const selector = { sessionId: 'root', runNumber: 2 };
-  for (const peer of [{ principal: { kind: 'owner' } }, { principal: { kind: 'share-viewer' } }, null]) {
-    assert.equal((await finish(selector, peer)).error.code, 'swarm/forbidden');
-  }
-  assert.equal((await harness({ allowsRemoteAuthorities: true, finish: operation }).finish(selector)).error.code, 'swarm/forbidden');
   for (const data of [null, { ...selector, runNumber: 0 }, { ...selector, extra: true }]) {
     assert.equal((await finish(data)).error.code, 'swarm/bad-request');
   }
@@ -116,7 +149,8 @@ test('finish only admits a local browser owner and an exact run selector', async
 });
 
 const runtime = process.env.DSH_TEST_RUNTIME;
-test('installed Connection: local owner reads and mutates Swarm until its plugin unloads',
+// Medium/regression (#1): adding a trusted authority must not disable browser owners.
+test('installed Connection: signed browser owner can use Helm with trusted hosts configured',
   { skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest' }, async (t) => {
     const require = createRequire(runtime);
     const { Context } = require('@deepseek-ai/cordis');
@@ -126,7 +160,7 @@ test('installed Connection: local owner reads and mutates Swarm until its plugin
     // No DSH profile: the isolated Host creates a fresh signing key in memory.
     host.provide('credentials', { modifyRecord: (_key, update) => update(undefined) });
     fibers.push(await host.plugin(require('@deepseek-ai/dsh-host-webserver').default, { host: '127.0.0.1', port: 0 }));
-    fibers.push(await host.plugin(require('@deepseek-ai/dsh-client-connection')));
+    fibers.push(await host.plugin(require('@deepseek-ai/dsh-client-connection'), { trustedHosts: ['helm.example'] }));
     const finished = [];
     const swarm = await host.plugin({ apply(ctx) { registerSwarmLive({ ctx, state: fixtureState(),
       finish(id, { runNumber }) { finished.push([id, runNumber]); return { failed: [] }; },
@@ -150,8 +184,13 @@ test('installed Connection: local owner reads and mutates Swarm until its plugin
     const url = new URL('api/dk-swarm/liveView', base);
     const read = (headers = {}) => fetch(url, { method: 'POST', body: JSON.stringify(payload),
       headers: { 'content-type': 'application/json', ...headers }, signal });
-    assert.equal((await read()).status, 401);
+    assert.equal((await read({ 'x-forwarded-host': url.host })).status, 401);
     const cookie = exchange('/');
+    assert.equal((await read({ cookie: `${cookie}x` })).status, 401);
+    const owner = await read({ cookie, origin: base });
+    assert.equal(owner.status, 200);
+    assert.equal((await owner.json()).value.view.title, 'Local board');
+    assert.equal(owner.headers.get('cache-control'), 'no-store');
     assert.equal((await read({ cookie, origin: 'https://foreign.invalid' })).status, 403);
     const apiOwner = await read({ cookie: exchange('/connect') });
     assert.equal(apiOwner.status, 403);
@@ -165,6 +204,10 @@ test('installed Connection: local owner reads and mutates Swarm until its plugin
       const denied = await host.connection.createSharedFetchHandler('/api').fetch(request, viewer);
       assert.equal(denied.status, 403);
     } finally { await viewer.dispose(); }
+    const foreignHost = new Request(url, { method: 'POST', headers: {
+      cookie, host: 'foreign.invalid', 'x-forwarded-host': url.host,
+    } });
+    assert.equal((await host.connection.createSharedFetchHandler('/api').fetch(foreignHost, host.connection.browserPeer)).status, 403);
     const rpc = (path, body) => fetch(new URL(`api/dk-swarm/${path}`, base), { method: 'POST',
       headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await rpc('mode', { sessionId: 'root', enabled: true })).status, 404);
@@ -179,9 +222,6 @@ test('installed Connection: local owner reads and mutates Swarm until its plugin
     assert.equal((await rpc('launch', { sessionId: 'root', task: 'finish the documentation' })).status, 404);
     assert.equal((await rpc('status', { sessionId: 'root', enabled: true })).status, 400);
     assert.deepEqual(await (await rpc('status', { sessionId: 'root' })).json(), { ok: true, value: { running: false, hasBoard: true } });
-    const owner = await read({ cookie, origin: base });
-    assert.equal((await owner.json()).value.view.title, 'Local board');
-    assert.equal(owner.headers.get('cache-control'), 'no-store');
     assert.equal((await fetch(url, { headers: { cookie } })).status, 404);
     await swarm.dispose(); fibers.pop();
     assert.equal((await read({ cookie })).status, 404);

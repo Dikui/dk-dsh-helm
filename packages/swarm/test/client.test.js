@@ -187,7 +187,7 @@ test('temporary failures retain the last board, back off to 60s and can be retri
 test('access denial or a missing route clears the last view and waits for a manual retry from scratch',async t=>{
   for(const status of [400,401,403,404,200])await t.test(`HTTP ${status}`,async t=>{
     const h=harness(t);h.mount();await h.reply(snapshot());await h.tick(1500);
-    await h.respond({ok:false,error:{code:'swarm/forbidden',message:'local only'}},status);
+    await h.respond({ok:false,error:{code:'swarm/forbidden',message:'browser owner required'}},status);
     assert.match(h.text(),/unavailable/);assert.doesNotMatch(h.text(),/Hive|retrying|start/);
     await h.tick(180000);assert.equal(h.calls.length,2);const result=h.click('retry');assert.equal(h.calls[2].body.cursor,null);
     await h.reply(snapshot());await result;assert.match(h.text(),/live.*Hive/);

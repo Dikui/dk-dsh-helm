@@ -1,20 +1,11 @@
-import { BlockList, isIP } from 'node:net';
 import { createLiveReader } from './live-view.js';
 import { asHostError, oneLine } from './host-format.js';
 
-// webServer.host is a concrete bind IP, not the caller's Host header. BlockList
-// also recognizes IPv4-mapped loopback addresses without doing a DNS lookup.
-const loopback = new BlockList();
-loopback.addSubnet('127.0.0.0', 8, 'ipv4');
-loopback.addAddress('::1', 'ipv6');
-
-function localBrowserOwner(ctx, peer) {
-  const { connection, webServer } = ctx;
-  if (!peer || peer.principal?.kind !== 'owner' || peer !== connection.browserPeer
-    || connection.allowsRemoteAuthorities !== false) return false;
-  const host = webServer.host;
-  const version = typeof host === 'string' && isIP(host);
-  return Boolean(version && loopback.check(host, version === 6 ? 'ipv6' : 'ipv4'));
+// Connection checks Host/Origin and the signed cookie. API owners have a
+// different Peer from the browser owner (including Desktop's proxy).
+function isBrowserOwner(connection, request) {
+  const { peer } = connection.admit(request);
+  return peer?.principal?.kind === 'owner' && peer === connection.browserPeer;
 }
 
 function hasSessionId(payload) {
@@ -53,10 +44,7 @@ export function registerSwarmLive(host) {
     const registerRead = (path, validate, project) => ctx.connection.fetch.register({
       path, methods: ['POST'], requestBody: 'buffered',
       async fetch(request) {
-        // An API operator also has principal=owner. Only the signed browser
-        // cookie (including Desktop's proxy) admits to this particular Peer.
-        const { peer } = ctx.connection.admit(request);
-        if (!localBrowserOwner(ctx, peer)) return failure(403, 'swarm/forbidden', 'Only the local Host owner can read the Swarm panel.');
+        if (!isBrowserOwner(ctx.connection, request)) return failure(403, 'swarm/forbidden', 'Only the browser owner can read the Swarm panel.');
         const payload = await readPayload(request);
         if (!validate(payload)) return failure(400, 'swarm/bad-request', 'Invalid Swarm read request.');
         // Exact root lookup only. Neither read creates a board or wakes an agent.
@@ -73,8 +61,7 @@ export function registerSwarmLive(host) {
     ctx.connection.fetch.register({
       path: '/api/dk-swarm/finish', methods: ['POST'], requestBody: 'buffered',
       async fetch(request) {
-        const { peer } = ctx.connection.admit(request);
-        if (!localBrowserOwner(ctx, peer)) return failure(403, 'swarm/forbidden', 'Only the local Host owner can finish a Swarm run.');
+        if (!isBrowserOwner(ctx.connection, request)) return failure(403, 'swarm/forbidden', 'Only the browser owner can finish a Swarm run.');
         const payload = await readPayload(request);
         if (!hasSessionId(payload) || Object.keys(payload).length !== 2
           || !Number.isSafeInteger(payload.runNumber) || payload.runNumber < 1) {
@@ -102,8 +89,7 @@ export function registerSwarmModelOptions(host, modelOptions) {
     ctx.connection.fetch.register({
       path: '/api/dk-swarm/model-options', methods: ['GET', 'POST'], requestBody: 'buffered',
       async fetch(request) {
-        const { peer } = ctx.connection.admit(request);
-        if (!localBrowserOwner(ctx, peer)) return failure(403, 'swarm/forbidden', 'Only the local Host owner can edit Swarm model options.');
+        if (!isBrowserOwner(ctx.connection, request)) return failure(403, 'swarm/forbidden', 'Only the browser owner can access Swarm model options.');
         if (request.method === 'GET') return response({ ok: true, value: { options: modelOptions.read() } });
         const payload = await readPayload(request);
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)
