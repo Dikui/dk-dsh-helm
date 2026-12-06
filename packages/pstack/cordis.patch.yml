@@ -34,13 +34,6 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: pstack-skills
-            name: '@deepseek-ai/dsh-skill-filesystem'
-            config:
-              providerName: pstack-bundled
-              includeDefaultRoots: false
-              watch: false
-              bundledSkillDir: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dk-dsh-pstack/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: tool-ask-user

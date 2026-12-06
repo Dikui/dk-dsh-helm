@@ -30,10 +30,8 @@ test('installable bundle exports local artwork, locale and patch and ships priva
 const runtime = process.env.DSH_TEST_RUNTIME
 const installed = { skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed DSH resolver manifest' }
 
-test('DSH composes one mode, with a local skill root and native user and delegation tools', installed, () => {
-  const require = createRequire(runtime)
+function composePreset(require) {
   const { loadOverlayPatches, composeEntries } = require('@deepseek-ai/dsh-app-boot')
-  const { entryListProblem } = require('@deepseek-ai/dsh-agent-preset-registry')
   const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
   const file = fileURLToPath(new URL('cordis.patch.yml', packageRoot))
   const patches = loadOverlayPatches('dsh', file)
@@ -42,10 +40,16 @@ test('DSH composes one mode, with a local skill root and native user and delegat
   assert.deepEqual(unchanged, standard)
   assert.deepEqual(other, [], 'no global prompt, tool or skill registrations')
   assert.equal(row.name, standard.name)
+  return { row, plugins: interpolate({ baseUrl: new URL('index.js', packageRoot) }, row.config.plugins) }
+}
+
+test('DSH composes one mode, with a local skill root and native user and delegation tools', installed, () => {
+  const require = createRequire(runtime)
+  const { entryListProblem } = require('@deepseek-ai/dsh-agent-preset-registry')
+  const { row, plugins } = composePreset(require)
   assert.equal(row.config.id, 'pstack')
   assert.equal(row.config.name, 'Pstack mode')
   assert.equal(entryListProblem(row.config.plugins), undefined)
-  const plugins = interpolate({ baseUrl: new URL('index.js', packageRoot) }, row.config.plugins)
   function checkImports(rows) {
     for (const plugin of rows) {
       if (plugin.group) checkImports(plugin.config)
@@ -56,12 +60,8 @@ test('DSH composes one mode, with a local skill root and native user and delegat
   assert.ok(plugins.some(p => p.name === '@local/dk-dsh-pstack'))
   const native = name => plugins.filter(p => p.name === `@deepseek-ai/dsh-${name}`)
   const providers = native('skill-filesystem')
-  assert.equal(providers.length, 2)
-  assert.ok(providers.some(p => p.config?.includeDefaultRoots !== false && !p.config?.bundledSkillDir))
-  const bundled = providers.find(p => p.config?.bundledSkillDir)?.config
-  assert.equal(bundled.bundledSkillDir, fileURLToPath(new URL('skills', packageRoot)))
-  assert.equal(bundled.includeDefaultRoots, false)
-  assert.ok(bundled.providerName && bundled.providerName !== 'filesystem')
+  assert.equal(providers.length, 1)
+  assert.equal(providers[0].config, undefined, 'keep native project and user skill roots unchanged')
   for (const name of ['tool-fs', 'tool-fs-search', 'tool-skill', 'tool-ask-user', 'tool-todo', 'tool-subagent-control', 'tool-web', 'tool-present']) {
     assert.equal(native(name).length, 1, `missing native ${name}`)
   }
@@ -86,6 +86,7 @@ test('native scopes isolate Pstack prompts and preserve local project and user s
     await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Local test fixture\n---\n${name} body\n`)
   }
   const ctx = new Context()
+  ctx.baseUrl = runtime
   try {
     await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
     await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
@@ -105,16 +106,67 @@ test('native scopes isolate Pstack prompts and preserve local project and user s
       if (expected) assert.match(section?.text ?? '', expected)
       else assert.equal(section, undefined)
       const skills = await ctx.skills.list({ cwd, scope: agent })
-      assert.deepEqual(skills.map(s => s.name).sort(), expected ? ['project-example', 'user-example'] : [])
+      assert.deepEqual(skills.map(s => s.name).sort(), expected ? ['project-example', 'pstack-mode', 'user-example'] : [])
     }
   } finally {
     await ctx.fiber.dispose()
   }
 })
 
+for (const modelInvocable of [true, false]) {
+  test(`native skill resolves the packaged entry only in Pstack (project modelInvocable=${modelInvocable})`, installed, async t => {
+    const require = createRequire(runtime)
+    const { Context } = require('@deepseek-ai/cordis')
+    const { createScope } = require('@deepseek-ai/dsh-scope')
+    const cwd = await mkdtemp(join(tmpdir(), 'pstack-collision-'))
+    t.after(() => rm(cwd, { recursive: true, force: true }))
+    for (const name of ['pstack-mode', 'unrelated']) {
+      const dir = join(cwd, '.dsh', 'skills', name)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Project fixture\ndisable-model-invocation: ${name === 'pstack-mode' && !modelInvocable}\n---\nproject ${name}\n`)
+    }
+    const ctx = new Context()
+    t.after(() => ctx.fiber.dispose())
+    ctx.baseUrl = runtime
+    // No model or live session: the native tool needs only its caller's cwd for this lookup.
+    ctx.provide('agents', {})
+    ctx.provide('workingDirectory', { ensure: () => cwd })
+    await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
+    await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
+    await ctx.plugin(require('@deepseek-ai/dsh-tools').default)
+    await ctx.plugin(require('@deepseek-ai/dsh-tool-skill'))
+    const filesystem = require('@deepseek-ai/dsh-skill-filesystem')
+    const defaults = { dshHome: join(cwd, 'home'), agentsHome: join(cwd, 'agents'), bundledSkillDir: join(cwd, 'bundled'), watch: false }
+    const standard = {}, pstack = {}
+    await createScope(ctx, standard).ctx.plugin(filesystem, defaults)
+    const preset = createScope(ctx, pstack)
+    for (const row of composePreset(require).plugins) {
+      if (row.name === '@local/dk-dsh-pstack') await preset.ctx.plugin(policy, row.config)
+      if (row.name === '@deepseek-ai/dsh-skill-filesystem') await preset.ctx.plugin(filesystem, row.config ?? defaults)
+    }
+    for (const agent of [standard, pstack]) {
+      const catalog = await ctx.skills.list({ cwd, scope: agent })
+      assert.deepEqual(catalog.map(s => s.name), ['pstack-mode', 'unrelated'])
+      const tool = ctx.tools.get('skill', agent)
+      const load = name => tool.execute({ name }, { agent, signal: new AbortController().signal })
+      assert.equal((await load('unrelated')).content, 'project unrelated')
+      if (agent === standard) {
+        if (modelInvocable) assert.equal((await load('pstack-mode')).content, 'project pstack-mode')
+        else await assert.rejects(load('pstack-mode'), /not available for model invocation/)
+      } else {
+        const skill = await load('pstack-mode')
+        assert.equal(skill.provider, 'pstack-bundled')
+        assert.equal(skill.resourceBase.path, fileURLToPath(new URL('skills/pstack-mode', packageRoot)))
+        assert.match(skill.content, /\(adapter\.md\)/)
+        assert.equal(catalog.find(s => s.name === 'pstack-mode').invocation.userInvocable, false)
+      }
+    }
+  })
+}
+
 function promptFor(agent) {
   let section
-  policy.apply({ systemPrompt: { section(value) { section = value } } })
+  policy.apply({ skills: { registerProvider() {} }, systemPrompt: { section(value) { section = value } } })
   assert.notEqual(section.complete, true, 'preserve native DSH instructions')
   return section.text({ agent, scope: agent })
 }
