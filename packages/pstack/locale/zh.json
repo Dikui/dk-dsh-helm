@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Pstack 模式",
+    "description": "在新会话中选择 Mode → Pstack mode，直接描述任务。主代理会按需加载本地 Pstack 技能，无需输入斜杠命令。"
+  }
+}
