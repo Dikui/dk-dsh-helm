@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
@@ -47,7 +47,8 @@ test('the installable bundle contains a single entry skill, its adapter and offl
     skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest',
   }, async () => {
     const require = createRequire(runtime)
-    const { FileSystemSkillProvider } = require('@deepseek-ai/dsh-skill-filesystem')
+    const { Context } = require('@deepseek-ai/cordis')
+    const { createScope, bindScopeParent } = require('@deepseek-ai/dsh-scope')
     const { loadOverlayPatches, composeEntries } = require('@deepseek-ai/dsh-app-boot')
     const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
     const workspace = join(temp, 'consumer')
@@ -55,18 +56,33 @@ test('the installable bundle contains a single entry skill, its adapter and offl
     const patches = loadOverlayPatches('dsh', join(installed, 'cordis.patch.yml'))
     const [row] = composeEntries([patches], assert.fail)
     const plugins = interpolate({ baseUrl: join(temp, 'host.js') }, row.config.plugins)
-    const registration = plugins.find(p => p.name === '@deepseek-ai/dsh-skill-filesystem' && p.config?.bundledSkillDir)
-    const control = { signal: new AbortController().signal, invalidate() {} }
-    const provider = new FileSystemSkillProvider({ get() {}, logger: { warn: assert.fail } }, control, registration.config)
+    // Resolve the plugin through this consumer's node_modules, never back into the source tree.
+    const consumerRequire = createRequire(join(temp, 'host.js'))
+    const policy = plugins.find(p => p.name === pack.name)
+    assert.ok(policy, 'preset must mount the packed policy')
+    const ctx = new Context()
+    ctx.baseUrl = pathToFileURL(runtime).href
     try {
-      const lookup = { cwd: workspace }
-      const candidates = await provider.list(lookup)
+      await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
+      await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
+      const key = {}, agent = {}
+      const preset = createScope(ctx, key)
+      bindScopeParent(agent, key)
+      const fixture = join(workspace, '.dsh', 'skills', 'pstack-mode')
+      mkdirSync(fixture, { recursive: true })
+      writeFileSync(join(fixture, 'SKILL.md'), '---\nname: pstack-mode\ndescription: Same-name project fixture\n---\nThis is not the packaged entry.\n')
+      const filesystem = plugins.find(p => p.name === '@deepseek-ai/dsh-skill-filesystem')
+      await preset.ctx.plugin(require(filesystem.name), { ...filesystem.config, watch: false,
+        dshHome: join(temp, 'dsh-home'), agentsHome: join(temp, 'agents-home'), bundledSkillDir: join(temp, 'empty') })
+      await preset.ctx.plugin(await import(pathToFileURL(consumerRequire.resolve(policy.name)).href), policy.config)
+      const lookup = { cwd: workspace, scope: agent }
+      const candidates = await ctx.skills.list(lookup)
       assert.deepEqual(candidates.map(s => s.name), ['pstack-mode'])
-      const skill = await provider.get(candidates[0], lookup)
+      const skill = await ctx.skills.get('pstack-mode', lookup)
+      assert.equal(skill?.resourceBase?.path, join(installed, entry), 'the project fixture must not replace the packed router')
       assert.deepEqual(skill.invocation, { modelInvocable: true, userInvocable: false })
-      assert.equal(skill.resourceBase.path, join(installed, entry))
       assert.match(skill.content, /\(adapter\.md\)/)
       assert.match(readFileSync(join(skill.resourceBase.path, 'adapter.md'), 'utf8'), /DSH/)
-    } finally { await provider.dispose() }
+    } finally { await ctx.fiber.dispose() }
   })
 })
