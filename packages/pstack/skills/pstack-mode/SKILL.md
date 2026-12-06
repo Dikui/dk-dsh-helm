@@ -1,12 +1,12 @@
 ---
 name: pstack-mode
 user-invocable: false
-description: Route an explicitly requested pstack / poteto-style engineering task from investigation or design through implementation, measured verification and authorized delivery. Also use to answer questions about pstack or apply one of its named playbooks, principles or helpers.
+description: In Pstack mode, use the desired outcome to select a workflow for investigating a design decision, diagnosing a defect, comparing implementations, verification or delivery. Also use for named pstack methods and questions about the mode.
 ---
 
 # Pstack mode
 
-**First read the sibling [DSH adapter](adapter.md).** Start at the actual directory containing this loaded skill, within the installed plugin's `packageDir`. Resolve entry links there, then resolve links in a reference from that reference's directory. Never assume the current working directory is the plugin. If the real skill base, `packageDir`, adapter or required reference cannot be read directly, report which resource is inaccessible and stop that route. Do not guess a checkout, fetch a substitute or run upstream software.
+**First read the sibling [DSH adapter](adapter.md).** Start at the skill base directory returned by the host. Resolve entry links there, then resolve links in a reference from that reference's directory. Never assume the current working directory is the plugin. If the host does not supply a readable skill base, adapter or required reference, name the missing resource and stop that route. Do not guess a checkout, fetch a substitute or run upstream software.
 
 State the user's goal, smallest useful outcome and what observation would disprove success. Choose the narrowest route below by **requested outcome**, not by a keyword in a stack trace. Read that playbook, put its checkpoints in the task list for multi-step work, then read only the relevant topics. A new goal gets a fresh route. A help, planning or explanation request does not authorize implementation.
 

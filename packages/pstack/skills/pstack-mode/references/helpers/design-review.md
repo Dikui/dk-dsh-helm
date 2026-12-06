@@ -6,7 +6,9 @@ Trace every system the change touches. Sketch two shapes with concrete data type
 
 ## arena
 
-Use for a **single deliverable with competing shapes**. Give isolated candidates the same original brief, constraints, allowed workspace and 3–6 predeclared criteria. No candidate reads another before submission. Compare complete outputs, not self-ratings. Use independent or blinded judging when available; the lead reads all outputs and records scores, counterevidence and the choice. Pick one coherent base, graft only specific stronger parts and reverify the integrated result. Never average incompatible designs. If only sequential drafts are possible, disclose that they are not independent.
+Use for a **single deliverable with competing shapes**. Freeze the task, shared acceptance check and a private judging rubric of 3–6 gradeable criteria. Give at least two independent runners the same task and grounding, but not the judging rubric or each other's output. Launch them together with distinct output locations. If fewer than two return usable candidates, report the dropout: a single draft is not a comparison.
+
+After submission use one read-only cross-judge from another vendor if the adapter's eligible pool allows it. Give the judge path labels, complete candidates and the rubric, not the runners' identities or the lead's choice. The lead reads and grades every candidate separately; resolve disagreements from evidence. Pick one coherent base, graft only specific stronger parts and re-run the shared check on the synthesis. Report the base, grafts, rejections, dropouts, judge verdict (or why skipped) and measured result. Reframe wildly divergent candidates instead of averaging them.
 
 ## swarm
 
