@@ -1,5 +1,7 @@
 # Build and maintain evidence
 
+**Delivering either `create-*` skill below:** Write the skill in the authorized target project, not in pstack or a user profile. Use a project root its DSH provider actually scans (normally `.dsh/skills/<name>/SKILL.md` with the filesystem provider). Choose a project-specific name; include YAML `name` and a `description` naming the target and trigger. Write the actual working directory, exact rerun command or tool invocation, prerequisites, local resource paths and how to interpret the result. No placeholders. From that project, load the new skill by name, confirm its resource base is the intended directory, and follow the freshly loaded instructions without relying on the author's session. Report the skill path, tested invocation, evidence location, result and scope. If writing, discovery or execution is blocked, name the missing condition and label the result a draft, not a verified skill.
+
 ## tdd
 
 Use a cheap public test seam for an ordinary regression or when the user asks for test-first development. Express the visible failure, run it on the unchanged implementation and confirm it fails for the intended reason, not a broken fixture. Make the minimum fix, run the same check to green, then refactor and rerun adjacent affected tests. If only an expensive environment can demonstrate the behavior, say so and agree on the real verification surface rather than inventing a mock proof.
@@ -20,7 +22,7 @@ For an unmet item, report its effect or withhold the conclusion. Don't round a n
 
 ## create-verification-skill
 
-When a project lacks a way to prove user-visible behavior, inspect its primary surface, documented lifecycle, existing drive mechanism, observable outcomes and isolation limits. Design a local check with readiness/doctor, drive, proof and owned teardown. Use the real action and resulting state (including side effects), not an internal setter. Seed a map of three to five important features: entry points, preconditions, journey, expected end state, gotchas. With permission prove one journey end-to-end and confirm evidence survives cleanup. Distinguish a draft, stand-in environment and actual live result. Creating a project skill is separate from registering any pstack helper.
+Inspect the app's primary user surface, documented lifecycle, existing drive mechanism, observable outcomes and isolation limits. Write the project skill described above with launch/readiness, doctor, drive, proof and owned teardown. Seed a map of three to five features: entry points, preconditions, journey, expected end state, gotchas. From a fresh load, follow one mapped journey end-to-end: perform the real user action (not an internal setter), capture the resulting state and side effects, clean up only what the run owns and check that its evidence survives. Report which other journeys remain untested. If a stand-in was used, list what is still unverified on the target.
 
 ## maintain-verification-skill
 
@@ -28,7 +30,9 @@ Take the existing feature map and current code revision as inputs. Assign indepe
 
 ## create-formal-verification-skill
 
-Choose a small, high-cost correctness property difficult to cover by ordinary tests, such as a retry never double-counting a completed order. Name the source symbols, state, allowed transitions, invariants and environment assumptions; choose a representation that matches that code. Specify bounds, correspondence of model actions to atomic code steps and what the model omits. With an already authorized project verifier, check the property and use a harmless known-wrong model variant as a sensitivity control. Record exact version, bounds, coverage and sync revision. No checker is bundled; an unchecked model is a design, not a proof.
+Choose a small, high-cost correctness property that ordinary tests seldom cover. In the project skill, name the covered source symbols, state, transitions, invariants, assumptions and sync revision. Explain why the verifier fits, how its atomic actions correspond to the implementation, its bounds and what it omits. From a fresh load, use an already available, authorized verifier to establish the baseline, including any pre-existing findings. Do not weaken a property to turn a finding green.
+
+With permission, make a harmless ordinary correctness regression in an isolated copy of the implementation, not just the abstract model (for example, a counter advances twice instead of once). Follow the generated instructions from that copy. A direct code verifier must detect the broken property; for a separate model, its documented code-to-model check must detect the divergence or exercise the changed implementation through the model's assertions. Merely editing a model to make it fail does not test the link. Record the expected property failure, not an unrelated build error. If missed, repair the verification procedure, not the product, and repeat. Restore the scratch change, confirm the input matches its starting revision and rerun the same check: it must return to the recorded baseline. Hand off the path, command, verifier version, bounds and all three results. Without the authorized run and restoration check, deliver a draft and name the missing evidence.
 
 ## maintain-formal-verification-skill
 
