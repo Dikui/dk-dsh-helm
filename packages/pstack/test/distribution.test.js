@@ -47,7 +47,7 @@ test('the installable bundle contains a single entry skill, its adapter and offl
   assert.ok(bin, 'missing pstack-issue-solver bin')
   const request = { protocol:'issue-solver/v1', op:'get', runId:'unauthorized' }
   const response = execFileSync(process.execPath,[join(installed,bin),'invoke'], {
-    encoding:'utf8',input:JSON.stringify(request),env:{},timeout:5000,
+    encoding:'utf8',input:JSON.stringify(request),env:{ ELECTRON_RUN_AS_NODE:'1' },timeout:5000,
   })
   assert.equal(JSON.parse(response).code,'forbidden')
 
