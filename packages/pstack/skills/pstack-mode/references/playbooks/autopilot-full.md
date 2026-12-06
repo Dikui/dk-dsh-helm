@@ -1,4 +1,4 @@
-# Autopilot-full — coordinate an independent PR queue
+# Autopilot-full — coordinate a PR queue through authorized landing
 
 1. Establish the authorized queue, target bases, operation ceiling and explicit stop/hold conditions. Track each PR's base, head, dependencies, owner, review status, checks, independent verification and landing status. Label missing data; an unknown review decision is not approval. Separate monitoring, fixing, publishing and merging grants.
 2. One owner drives each PR; a coordinator owns the ledger and verdict. Independent work may progress concurrently, not overlapping writes. For conflicts, examine the intended behavior on both sides. Check for movement of the base and inspected files before relying on old proof. Never rewrite a shared branch to save time.

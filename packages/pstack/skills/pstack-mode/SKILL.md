@@ -17,7 +17,7 @@ State the user's goal, smallest useful outcome and what observation would dispro
 | An explanation or recommendation, no patch | [Investigation](references/playbooks/investigation.md) |
 | To restore incorrect product behavior | [Bug fix](references/playbooks/bug-fix.md) |
 | To diagnose and remove a performance regression | [Perf issue](references/playbooks/perf-issue.md) |
-| Iterated improvement against a numeric target and floor | [Hillclimb](references/playbooks/hillclimb.md) |
+| Iterated improvement against a numeric target and a minimum number of attempts | [Hillclimb](references/playbooks/hillclimb.md) |
 | Evidence of why a running app hangs, leaks or burns CPU | [Runtime forensics](references/playbooks/runtime-forensics.md) |
 | A diagnosis from a capture that already exists | [Trace forensics](references/playbooks/trace-forensics.md) |
 | New or intentionally changed behavior | [Feature](references/playbooks/feature.md) |
@@ -29,12 +29,12 @@ State the user's goal, smallest useful outcome and what observation would dispro
 | One PR status check, thread triage, or monitoring to ready | [Babysit](references/playbooks/babysit.md) |
 | To land verified work, including a stack | [Shipping](references/playbooks/shipping.md) |
 | One task carried to a checkable finish | [Autonomous run](references/playbooks/autonomous-run.md) |
-| An independent PR queue with a possible merge stage | [Autopilot-full](references/playbooks/autopilot-full.md) |
-| A dependent PR stack prepared without merging | [Autopilot-stack](references/playbooks/autopilot-stack.md) |
+| A queue of PRs to verify and, only when authorized, land | [Autopilot-full](references/playbooks/autopilot-full.md) |
+| A batch of PRs to verify and hand back **without merging**, independent or stacked | [Autopilot-stack](references/playbooks/autopilot-stack.md) |
 | To take over a specific branch or interrupted session | [Session pickup](references/playbooks/session-pickup.md) |
 | A safe stop with enough evidence to resume | [Pause safely](references/playbooks/pause-safely.md) |
 | An ordered delivery plan, not implementation | [Multi-phase plan](references/playbooks/multi-phase-plan.md) |
-| An audit of worktrees before possible cleanup | [Worktree cleanup](references/playbooks/worktree-cleanup.md) |
+| A disk-space audit of worktrees or specified simulator data before possible cleanup | [Worktree cleanup](references/playbooks/worktree-cleanup.md) |
 | A reviewable PR or draft of its description | [Opening a PR](references/playbooks/opening-a-pr.md) |
 
 ## Pick a specialist topic
