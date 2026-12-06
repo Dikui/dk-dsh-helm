@@ -1,0 +1,7 @@
+# Hillclimb — optimize to a predicate, not forever
+
+1. Agree on the metric, direction, target, non-regression floors, workload mix and budget. Establish the known-good revision. Include contrasting workloads that expose a tradeoff rather than rewarding one special case. If the user has not authorized an open run, propose the bounds first.
+2. Prove the harness measures completed, correct work. Count failures and work inside the timed region. Check a control with a known effect, repeat baselines, inspect the [benchmark checklist](../helpers/verify.md#benchmark-checklist), then freeze the harness, samples and gates before tuning. If the harness is defective, repair and rebaseline it separately.
+3. Let a scout read the profile and rank hypotheses by likely effect and cost. For each round record the revision, hypothesis, one isolated change and predicted signal. Compare before and after on the frozen harness. Separate competing experiments; do not stack unverified wins or change thresholds to rescue a candidate.
+4. Keep a candidate only if repeated improvement exceeds noise and every floor holds. Otherwise discard only its own experimental changes and log the negative result. Reprofile after each kept improvement; the limiter may have moved.
+5. Stop at the target, budget or exhausted credible ideas. Report best verified revision vs original, sample spread, per-workload regressions, rejected hypotheses and next experiment. Never present a single lucky run as progress.

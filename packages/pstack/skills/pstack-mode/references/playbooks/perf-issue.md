@@ -1,0 +1,6 @@
+# Perf issue — explain a regression before optimizing
+
+1. Name the user path, workload, target and relevant resource. Capture the slow state on a representative surface with versions, data size, warm/cold state, successful work and error counts. Compare a known-good baseline where available. Vet numbers with the [benchmark checklist](../helpers/verify.md#benchmark-checklist).
+2. Trace the critical path. Profile separately from timed runs; attribute time or waits to a source location and explain why throughput cannot double. Have an investigator narrow the limiter; the lead checks the profile before assigning an optimization.
+3. Try cheaper forms of work first: eliminate it; compute once and reuse; do less; defer it; remove it from the critical path; only then parallelize or make the work itself cheaper. Test one causal change in isolation against the same baseline. Avoid optimizing a frame with no effect on end-to-end time.
+4. Remeasure under matched conditions, including correct outputs, failures, variability and regressions. Stop at the first change that meets the target; discard changes not supported by the evidence. Return baseline → after with units, samples/range, limiting frame, user impact and remaining uncertainty. If iteration itself is the task, use [Hillclimb](hillclimb.md).

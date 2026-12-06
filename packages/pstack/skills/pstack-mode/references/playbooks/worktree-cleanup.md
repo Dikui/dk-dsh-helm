@@ -1,0 +1,6 @@
+# Worktree cleanup — evidence before any destructive action
+
+1. Limit the audit to the named repository and its registered worktrees. Record canonical absolute path, owner/active session where known, head, branch and expected target base. Protect the primary checkout, active sessions, pinned or shared branches and unknown ownership. A directory name or apparent age is not evidence of abandonment.
+2. For each candidate inspect tracked modifications, untracked and ignored material, nested work, commits unique to the branch and its integration status on the **right** base. A branch integrated by squash may not be an ancestor; compare the actual patch rather than declaring all commits lost or all data safe. Uncertain equivalence stays on hold.
+3. Return a ledger with path, branch/head, reason, recoverable copy or merged evidence, outstanding unique data and recommendation: keep / hold / candidate. Worktree removal and branch deletion have different effects; a merged commit does not preserve an untracked file.
+4. The audit is not deletion authority. Require explicit approval for exact paths and operations and a fresh recheck immediately beforehand. Never force-remove dirty, unknown or newly active work. Report what was actually done vs only proposed; absent an authorized safe native action, stop at the report.

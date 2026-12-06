@@ -1,0 +1,6 @@
+# Visual parity — keep rendered output unchanged
+
+1. Enumerate supported states, viewports, scale, fonts, theme, data and interaction sequence. Establish a repeatable capture harness and immutable before images at the known-good revision. Confirm a second baseline agrees before trusting differences. Visual tooling or human observation requires the adapter's permissions.
+2. Move shared layout, typography and primitive components first. Assign distinct components only after a shared primitive is stable. Keep state and input fixtures identical. Test a small slice before a broad mechanical migration.
+3. Capture the same states after each unit and compare rendered pixels, not only DOM, styles or a reviewer impression. Inspect difference locations for shared alignment, spacing and font drift. Fix the underlying primitive before compensating at individual call sites. Do not update the reference images to erase a difference.
+4. For an exact-parity claim require zero unexpected pixel differences across the declared matrix. Record environment, state, before/after and diff result. If platform nondeterminism or missing capture prevents that, mark parity **unverified** and name the remaining comparison. An intentional appearance change belongs to a different acceptance contract.

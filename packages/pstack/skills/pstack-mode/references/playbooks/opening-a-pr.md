@@ -1,0 +1,6 @@
+# Opening a PR — package a reviewable change
+
+1. Identify the exact base and head, parent if stacked, intended audience, draft vs ready state and external-write grant. Inspect the entire diff against that base, not just the latest commit. Read repository PR conventions and verify no private artifacts or unrelated changes are included. Missing authority means prepare a local draft only.
+2. Prepare a reviewer briefing, normally within about 40 lines: **Why** the user needs it; **What changed** and its shape; **Scope** including non-goals; **Tradeoffs** and rejected alternatives; **Blast radius** beyond changed files; **Verification** with actual check, revision, evidence and gaps. Describe behavior instead of listing files. Link a useful existing artifact only if suitable for that audience.
+3. Check that title and body match the actual diff. Look for unsupported correctness claims, exposed private data, broken stack links or the wrong target. If the user authorized opening the PR and all gates pass, verify the resulting base/head and draft state; otherwise return the ready-to-use text.
+4. Return the PR identifier or draft, scope and evidence. Opening a PR does not start a monitor, resolve threads or authorize later merges.

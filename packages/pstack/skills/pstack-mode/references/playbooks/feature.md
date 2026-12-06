@@ -1,0 +1,7 @@
+# Feature — deliberately change behavior
+
+1. Define the consumer-visible result and concrete acceptance case. Trace the current producer, state owner, wire or storage shape, consumers and related tests. Name the organizing data structure before assigning code.
+2. Use [architect](../helpers/design-review.md#architect) for signatures and ownership across a boundary. If there are credible competing shapes (e.g. error representation), compare independent candidates against the same concrete caller before choosing. Keep a rationale for the rejected option.
+3. Record the throughput checkpoint: **blocking first steps**, **independent workstreams**, **shared mutable targets** and **smallest safe decomposition**. A single owner is often correct for one coupled change. Mark a dimension not applicable with a reason. Revisit the split when a phase ends.
+4. Give each implementer named files, data contract and acceptance check. Complete blocking primitives first; verify all their consumers before fanning out disjoint writes. The lead reviews and integrates the actual outputs in dependency order. A conflicted design gets an independent intent review before delivery.
+5. Demonstrate the changed behavior at the matching surface and an unaffected neighboring case. Record inputs, output and revision. Present reviewable units in order rather than mixing scaffolding, feature and cleanup. Return the chosen shape, checkpoint, evidence and open decisions; carry into [PR preparation](opening-a-pr.md) only if requested.

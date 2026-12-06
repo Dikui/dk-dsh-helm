@@ -1,0 +1,6 @@
+# Autonomous run — bounded work with a checkable finish
+
+1. Get the concrete objective, observable finish predicate, scope, allowed effects, budget and stop conditions. Clarify anything that would change cost, authority or success. A progress report, finished todo list or green unrelated suite is not a finish predicate.
+2. Build the smallest independently verifiable units. Put unknowns and the proof harness first. Record initial revision, baseline, unit order, blocker and what can proceed independently. Assign only scoped workers; reserve integration and final proof for the lead.
+3. For each unit: implement in scope, exercise its real contract, inspect the result, then append a progress row (revision, observation, verdict, next unit). A failed check reopens that unit; repeated failures without a new hypothesis are a stop, not permission to repeat indefinitely. Re-evaluate decomposition after each checkpoint.
+4. Run the entire declared predicate at the integrated state. On success hand back the exact result and remaining caveats. On ambiguity, exhaustion, missing approval or tool limitation, use [Pause safely](pause-safely.md). Do not start background schedules or make external writes merely because the goal is called autonomous.
