@@ -1,0 +1,3 @@
+# Skill anchors and the pinned upstream license must be identical on all hosts.
+*.md text eol=lf
+LICENSE.upstream text eol=lf
