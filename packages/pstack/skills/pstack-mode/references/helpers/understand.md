@@ -22,7 +22,11 @@ Catch the user up **since their last relevant message**, not since the beginning
 
 ## ketchup-video
 
-This port does not render the upstream subtitled-video format. Use the same catch-up boundary; base each scene on an actual capture, diff or observed result, never an invented screenshot. Give a short text storyboard with one change and caption per scene. Put decisions and their evidence in text after it, not inside a film the user must watch. Do not claim a video was rendered or invoke a renderer as a fallback.
+Start at the user's last message before this request. Show what happened in at most ten slides: one evidenced point per slide, built from actual captures, diffs or measured data. Label each outcome done, pending, failed or unchecked as appropriate. If a visible change has no capture, say so instead of drawing the missing screen. Put decisions needing a reply in text below the video.
+
+When the user authorizes local rendering and a suitable renderer is already available, render a silent landscape video in an authorized output location outside the repo. Use the slides as frames, not a screen recording. Give each slide one short, burned-in subtitle in a separate bottom strip. Keep it fully on screen for at least one second per three **new words**, excluding transitions. Count the subtitle and new or changed labels (all words on slide one), not words inside screenshots.
+
+Check the rendered file, not the planned timeline: sample one frame per slide at chat size for legibility and overlap. Measure each hold by comparing the output frames with the fully visible slide. Fix short holds or hidden captions, render again and repeat the check before delivering. Never install a renderer automatically. If rendering isn't available or authorized, or the output cannot be verified, give a text catch-up or storyboard and the waiting decisions. Say explicitly whether no video was produced or the render could not be verified.
 
 ## in-your-own-words
 
