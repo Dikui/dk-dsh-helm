@@ -15,7 +15,8 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "cordis.patch.yml", "locale", "icon.svg", "skills/", "README.md", "LICENSE.upstream", "UPSTREAM.md"],
+  "bin": { "pstack-issue-solver": "./solver/cli.js" },
+  "files": ["index.js", "cordis.patch.yml", "locale", "icon.svg", "skills/", "README.md", "LICENSE.upstream", "UPSTREAM.md", "solver/"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
   "scripts": { "test": "node --test test/*.test.js" }
 }
