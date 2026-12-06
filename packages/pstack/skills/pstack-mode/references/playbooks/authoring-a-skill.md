@@ -1,0 +1,6 @@
+# Authoring a skill — verify retrieval as well as instructions
+
+1. Identify the repeated situation, trigger language, non-trigger and output. Read the nearest established convention and applicable host rules. Decide whether a short private note or existing skill extension is enough before adding a new public entry.
+2. Keep the entry thin: route from the user's goal to a local topic only when necessary. Give each procedure a decision, concrete action, evidence requirement and stop condition. Put host-specific paths, capabilities and permissions in the adapter rather than scattering assumptions across topics. Do not register private references as separate skills.
+3. Check metadata and links from the actual installed skill location. Every promised reference must be local and reachable; a source checkout, optional tool or a successful lookup by coincidental working directory is not proof the packaged skill works.
+4. Pressure-test with an ambiguous task, a near-miss, a missing capability and a denied operation. Have a fresh reader select a route without seeing the intended answer; inspect whether they sought real evidence and stopped at the gate. Tighten the first ambiguous instruction, then replay the cases. Report structural checks separately from observed routing behavior.

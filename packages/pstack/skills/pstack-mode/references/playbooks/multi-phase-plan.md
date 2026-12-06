@@ -1,0 +1,6 @@
+# Multi-phase plan — the plan is the deliverable
+
+1. State the outcome and its acceptance surface. Read the actual paths, ownership, constraints and earlier decisions. Identify which uncertainty could invalidate the plan. Resolve it by inspection or propose the smallest authorized prototype; do not disguise an unresolved premise as a commitment.
+2. Draw the dependency graph. Give each planned PR an ID, predecessor/base, intent, owned paths, non-goals and reviewable end state. Split independent work from stacked work and mark shared mutable targets explicitly. No change should need an unpublished child to work.
+3. Attach a verification plan to each unit: behavior-level checks, a live or realistic end-to-end scenario where needed, and a paired baseline/target for performance claims. Identify data migrations, compatibility windows and rollback boundaries. Add a final integration gate across units; green isolated slices do not prove their interaction.
+4. Invite a plan reviewer to look for missing consumers, duplicated effort and unverifiable gates. Revise using citations. Deliver the sequence, safe concurrency, key decisions, risks and unanswered questions. **Stop at the plan**; do not open PRs, dispatch implementers or start monitoring without a separate request.

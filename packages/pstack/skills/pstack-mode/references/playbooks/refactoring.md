@@ -1,0 +1,6 @@
+# Refactoring — preserve behavior as structure changes
+
+1. Write down the observable contract to keep: outputs, errors, persistence and downstream consumers. Capture representative old-version behavior and failure paths before moving code. A change in behavior needs its own feature or bug-fix decision.
+2. Sketch the target shape and what a reader can now stop tracking. Check [architecture principles](../principles/architecture.md). Prefer deleting a dead path before adding its replacement. For an internal API, enumerate callers, including string names, registries, config, docs and serialized boundaries; public compatibility needs an explicit migration policy.
+3. Put one owner on each coupled unit. Migrate callers and retire the redundant internal path in the same verified wave. Check at the unit boundary before proceeding; search for the old name and inspect each surviving occurrence. Do not remove a compatibility guarantee because it looks unused locally.
+4. Compare the same inputs on the old and new paths, including real downstream usage. Confirm no unexpected output or error difference. Report what was removed, where responsibility moved, evidence of equivalence and anything not covered. A smaller diff or successful compile alone is not proof.
