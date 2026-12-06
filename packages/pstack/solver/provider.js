@@ -35,7 +35,7 @@ async function launch(db,cfg,id) {
   try {
     const worker = spawn(process.execPath,[fileURLToPath(new URL('./worker.js',import.meta.url)),id], {
       detached:true, stdio:'ignore', cwd:cfg.stateDir,
-      env:{ PATH:'/usr/bin:/bin', PSTACK_ISSUE_SOLVER_CONFIG:JSON.stringify(cfg) },
+      env:{ PATH:'/usr/bin:/bin', ...(process.versions.electron && { ELECTRON_RUN_AS_NODE:'1' }), PSTACK_ISSUE_SOLVER_CONFIG:JSON.stringify(cfg) },
     })
     await once(worker,'spawn'); worker.unref()
   } catch {
