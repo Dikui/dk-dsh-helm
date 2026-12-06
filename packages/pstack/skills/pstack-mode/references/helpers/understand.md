@@ -38,4 +38,6 @@ Deepen the same task: identify what an expert would check that is missing, the l
 
 ## reframe
 
-Name the mechanism the user is describing in the discipline's own terms. Borrow vocabulary from a neighboring field only where the mapping is precise, give a small explanatory example and state where the analogy breaks. Rewrite the user's description with the new terms while preserving scope; return words they can use to search or discuss the problem, not just synonyms.
+Start from the user's description and artifacts. If two mechanisms fit, give the observable difference before choosing a term. Rank the terms by the decisions they change: for each, explain it plainly, point to the part of the user's design it names, and give one concrete question the user can now ask.
+
+Verify a primary source for each core term: open the actual project documentation, paper or implementation and locate an example that uses the term **in this sense**. Cite that passage or symbol; a search snippet, repeated definition or merely similar design is not evidence of usage. If no permitted source confirms the usage, omit the term or label it a proposed analogy, not industry convention. For neighboring fields, state what transfers and where the analogy breaks. End by rewriting the user's description in the verified vocabulary without changing its scope.
