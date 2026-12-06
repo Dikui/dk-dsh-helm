@@ -26,4 +26,11 @@
 
 ## 本地验证
 
-在插件目录执行 `npm test` 运行测试，`npm pack --dry-run` 查看实际分发边界。手动验收时可用上面的三个任务分别检查只读调查、可复现的修复和有约束的比较；这些场景不是对某个模型已经端到端跑过的声明。
+在本目录执行 `npm test` 会检查流程覆盖、打包内容和模式提示。宿主集成用例默认跳过；要验证预设组合、作用域和打包技能的真实加载，需要 DSH `0.2.2-rc.5` 的运行时。在 DSH Desktop 的 macOS shell 中可运行：
+
+```sh
+DSH_TEST_RUNTIME="${DSH_INSTALL_DIR:?}/package.json" ELECTRON_RUN_AS_NODE=1 \
+  "${DSH_NODE_EXECUTABLE:?}" --test test/*.test.js
+```
+
+测试使用临时目录，不会安装到当前 profile。上表也可用于新会话的手动验收；内容清单通过不代表每个流程都在真实项目中跑过。
