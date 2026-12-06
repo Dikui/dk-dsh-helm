@@ -24,6 +24,12 @@
 
 [宿主操作映射](skills/pstack-mode/adapter.md)说明工具、角色、模型设置和降级行为；[移植清单](UPSTREAM.md)和[上游许可证](LICENSE.upstream)记录来源。这里对齐的是任务选择、关键步骤和证据要求，不是逐字翻译，也不是对每次模型执行结果的保证。
 
+## 作为 Chronos 的后台执行器
+
+交互模式和后台执行器是两个入口。`pstack-issue-solver` 接受本机调用协议 `issue-solver/v1`：`start` 按唯一 runId 派工，`get` 查询原轮，`cancel` 请求停止。后台不会打开桌面会话。作者在指定的 Issue 工作树中工作，控制进程负责绑定模型、提交和检查；需要独立审查时再开只读会话。执行器只交本地候选或明确的无需修改、待决定、失败结果，不推送、不创建 PR、不合入。
+
+CLI 使用 Node ≥22.13 的 SQLite。管理员以相同的 `PSTACK_ISSUE_SOLVER_CONFIG` 私有 JSON 初始化和运行（`init`、`invoke`、`recover`），包含 `providerId`、`controlKey`（32 随机字节的小写 hex）、`stateDir`、`checkout`、`worktreeRoot` 和 `runner.dshCommand`。路径须为可信物理绝对路径；账本和模型适配器在任务可写目录外。不要把控制密钥发给会话，也不要用重建账本来“恢复”不确定的写者。`invoke` 从 stdin 接收单个 JSON 并向 stdout 返回一个响应；进程 exit 0 并不代表任务已完成。具体按 Chronos 仓库的 v1 运维手册配置。后台故意不开放交互模式的全部工具；沙箱或指定模型无法绑定时拒绝执行，不回退为普通 shell。
+
 ## 本地验证
 
 在本目录执行 `npm test` 会检查流程覆盖、打包内容和模式提示。宿主集成用例默认跳过；要验证预设组合、作用域和打包技能的真实加载，需要 DSH `0.2.2-rc.5` 的运行时。在 DSH Desktop 的 macOS shell 中可运行：
