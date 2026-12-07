@@ -1,6 +1,6 @@
 {
   "name": "@local/dk-dsh-pstack",
-  "version": "0.0.21",
+  "version": "0.0.22",
   "private": true,
   "description": "A session-scoped Pstack mode for DeepSeek Harness.",
   "type": "module",
