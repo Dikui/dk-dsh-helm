@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
-test('the installable bundle contains a single entry skill, its adapter and offline playbooks', async t => {
+test('the installable bundle ships only native Pstack mode', async t => {
   const parent = realpathSync(tmpdir())
   const temp = realpathSync(mkdtempSync(join(parent, 'pstack-dist-')))
   t.after(() => {
@@ -42,14 +42,12 @@ test('the installable bundle contains a single entry skill, its adapter and offl
   }
   assert.equal(pack.version, readFileSync(new URL('../../../VERSION', import.meta.url), 'utf8').trim())
 
-  // issue-solver/v1 §2: a packed/offline consumer can invoke the declared binary.
-  const bin = JSON.parse(readFileSync(join(installed, 'package.json'))).bin?.['pstack-issue-solver']
-  assert.ok(bin, 'missing pstack-issue-solver bin')
-  const request = { protocol:'issue-solver/v1', op:'get', runId:'unauthorized' }
-  const response = execFileSync(process.execPath,[join(installed,bin),'invoke'], {
-    encoding:'utf8',input:JSON.stringify(request),env:{ ELECTRON_RUN_AS_NODE:'1' },timeout:5000,
-  })
-  assert.equal(JSON.parse(response).code,'forbidden')
+  // Native-only Pstack: the installation archive must not ship a standalone runner.
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  assert.deepEqual({
+    hasBin: Object.hasOwn(manifest, 'bin'),
+    hasSolver: existsSync(join(installed, 'solver')),
+  }, { hasBin: false, hasSolver: false })
 
   const runtime = process.env.DSH_TEST_RUNTIME
   await t.test('installed DSH discovers and reads the packed entry from a separate consumer workspace', {

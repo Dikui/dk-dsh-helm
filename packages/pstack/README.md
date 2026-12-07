@@ -4,7 +4,7 @@
 
 ## 最短试用路径
 
-1. 在 DSH `0.2.2-rc.5` 测试 profile 的插件管理中添加本插件目录，或在本目录运行 `npm pack` 后添加生成的本地包。
+1. 先创建 `~/Documents/deepseek-harness/.plugin-packages/`，再在本目录运行 `npm pack --pack-destination "$HOME/Documents/deepseek-harness/.plugin-packages"`。打包成功后，在 DSH `0.2.2-rc.5` 测试 profile 的插件管理中添加生成的 `.tgz`，不要直接添加源码目录。
 2. **新建会话**，在 **Mode** 里选择 **Pstack mode**，选好目标仓库后直接描述任务。安装不会改变 Standard、既有会话或仓库里的技能。
 3. 在有完整历史的本仓库试一句：「为什么选择 Swarm mode 不会自动建团队？这是后来加的权限限制吗？给提交依据，不改代码。」预期能找到 `83488bb` 的“按需启动团队协作”，并区分功能变更和权限修复；在其他仓库查不到依据时，应明确说没有。
 
@@ -24,11 +24,11 @@
 
 [宿主操作映射](skills/pstack-mode/adapter.md)说明工具、角色、模型设置和降级行为；[移植清单](UPSTREAM.md)和[上游许可证](LICENSE.upstream)记录来源。这里对齐的是任务选择、关键步骤和证据要求，不是逐字翻译，也不是对每次模型执行结果的保证。
 
-## 作为 Chronos 的后台执行器
+## 在 Chronos 中使用 Pstack mode
 
-交互模式和后台执行器是两个入口。`pstack-issue-solver` 接受本机调用协议 `issue-solver/v1`：`start` 按唯一 runId 派工，`get` 查询原轮，`cancel` 请求停止。后台不会打开桌面会话。作者在指定的 Issue 工作树中工作，控制进程负责绑定模型、提交和检查；需要独立审查时再开只读会话。执行器只交本地候选或明确的无需修改、待决定、失败结果，不推送、不创建 PR、不合入。
+在与 Chronos 相同的 DSH profile 中安装兼容的 Pstack 插件，然后在 **Chronos 设置首页 → 任务执行模式** 选择 **Pstack mode**。新 Issue 使用已注册的原生预设 `pstack` 和随包的 `pstack-mode` 技能，在独立 worktree 中按 Chronos 的权限运行。原生模式使用当前 DSH 已配置的模型，不需要单独的 CLI、runner 配置或另一套模型凭据。本包不再提供 `pstack-issue-solver`。
 
-CLI 使用 Node ≥22.13 的 SQLite。管理员以相同的 `PSTACK_ISSUE_SOLVER_CONFIG` 私有 JSON 初始化和运行（`init`、`invoke`、`recover`），包含 `providerId`、`controlKey`（32 随机字节的小写 hex）、`stateDir`、`checkout`、`worktreeRoot` 和 `runner.dshCommand`。路径须为可信物理绝对路径；账本和模型适配器在任务可写目录外。不要把控制密钥发给会话，也不要用重建账本来“恢复”不确定的写者。`invoke` 从 stdin 接收单个 JSON 并向 stdout 返回一个响应；进程 exit 0 并不代表任务已完成。具体按 Chronos 仓库的 v1 运维手册配置。后台故意不开放交互模式的全部工具；沙箱或指定模型无法绑定时拒绝执行，不回退为普通 shell。
+**从旧版独立执行器切换：** 先在 Chronos 为新 Issue 选择原生 Pstack，再让旧轮次走完。已入队、执行中、待复验、等 CI、待审批、待交付或需要重试的旧记录仍可能依赖原端点。只要还有旧记录需要恢复、验证或交付，就保留已安装的旧版 Pstack 和 CLI，保持原端点、固定的命令路径和配置、凭据及账本可用且不变；确认没有这类依赖后再升级 Pstack。切换只影响新 Issue，不会自动迁移旧轮次或账本。
 
 ## 本地验证
 
