@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import * as policy from '@local/dk-dsh-helm/pstack'
+import * as policy from 'dk-dsh-helm/pstack'
 
-const policyName = '@local/dk-dsh-helm/pstack'
+const policyName = 'dk-dsh-helm/pstack'
 const pstackRoot = new URL('../', import.meta.url)
 const localRequire = createRequire(import.meta.url)
 

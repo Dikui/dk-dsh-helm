@@ -7,7 +7,7 @@
 # tool-policy boundary, not an OS jail: prompts state that honestly.
 - insert:
     - id: dk-teamwork-command
-      name: '@local/dk-dsh-helm/teamwork'
+      name: 'dk-dsh-helm/teamwork'
 
     - id: preset-dk-teamwork-implementer
       name: '@deepseek-ai/dsh-agent-preset'
@@ -46,7 +46,7 @@
               enableRunInBackground: false
               promoteOnTimeout: false
           - id: dk-teamwork-implementer-policy
-            name: '@local/dk-dsh-helm/teamwork/policy'
+            name: 'dk-dsh-helm/teamwork/policy'
             config:
               role: implementer
 
@@ -81,7 +81,7 @@
             config:
               sampleOverCapGlobResults: false
           - id: dk-teamwork-explorer-policy
-            name: '@local/dk-dsh-helm/teamwork/policy'
+            name: 'dk-dsh-helm/teamwork/policy'
             config:
               role: explorer
 
@@ -118,7 +118,7 @@
             config:
               sampleOverCapGlobResults: false
           - id: dk-teamwork-reviewer-policy
-            name: '@local/dk-dsh-helm/teamwork/policy'
+            name: 'dk-dsh-helm/teamwork/policy'
             config:
               role: reviewer
 
@@ -155,6 +155,6 @@
             config:
               sampleOverCapGlobResults: false
           - id: dk-teamwork-auditor-policy
-            name: '@local/dk-dsh-helm/teamwork/policy'
+            name: 'dk-dsh-helm/teamwork/policy'
             config:
               role: auditor

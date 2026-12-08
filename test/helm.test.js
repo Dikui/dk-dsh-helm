@@ -9,7 +9,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
-const helm = '@local/dk-dsh-helm'
+const helm = 'dk-dsh-helm'
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const roles = { boost: ['worker', 'reviewer'], teamwork: ['implementer', 'explorer', 'reviewer', 'auditor'] }
 
@@ -87,8 +87,8 @@ test('a clean consumer installs one Helm tarball', async t => {
     }
     assert.deepEqual(presets.map(r => r.config.id).sort(), Object.keys(expected).sort())
     for (const { config: { id, plugins } } of presets) {
-      const local = plugins.filter(p => p.name.startsWith('@local/')).map(p => [p.name, p.config?.role])
-      assert.deepEqual(local, expected[id], id)
+      const own = plugins.filter(p => p.name.startsWith(`${helm}/`)).map(p => [p.name, p.config?.role])
+      assert.deepEqual(own, expected[id], id)
     }
   })
 })

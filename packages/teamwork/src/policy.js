@@ -68,7 +68,7 @@ function integrityError(role, cause) {
   const detail = cause instanceof Error ? cause.message : String(cause)
   return new Error(
     `teamwork-role: the ${role} preset could not install its tool boundary (${detail}). ` +
-      `Refusing to run with broader permissions; check @local/dk-dsh-helm/teamwork integrity ` +
+      `Refusing to run with broader permissions; check dk-dsh-helm/teamwork integrity ` +
       '(package exports, preset rows, and tool availability).',
     { cause },
   )

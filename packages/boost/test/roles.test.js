@@ -498,7 +498,7 @@ test('patch: declares the host command and both isolated role presets', () => {
 
   const host = patch.slice(0, workerAt)
   assert.match(host, /^\s*-\s*id:\s*dk-boost-command\s*$/m)
-  assert.match(host, /name:\s*'@local\/dk-dsh-helm\/boost'\s*$/m)
+  assert.match(host, /name:\s*'dk-dsh-helm\/boost'\s*$/m)
 
   const worker = patch.slice(workerAt, reviewerAt)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-agent-preset'/)
@@ -507,7 +507,7 @@ test('patch: declares the host command and both isolated role presets', () => {
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-fs'/)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-fs-search'/)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-bash'/)
-  assert.match(worker, /name:\s*'@local\/dk-dsh-helm\/boost\/policy'/)
+  assert.match(worker, /name:\s*'dk-dsh-helm\/boost\/policy'/)
   assert.match(worker, /role:\s*worker/)
   assert.doesNotMatch(worker, /dsh-tool-subagent|dsh-tool-web|dsh-tool-session|dsh-tool-goal|dsh-tool-skill/)
   assert.doesNotMatch(worker, /readImage:\s*true|applyPatch:\s*true/)
@@ -516,7 +516,7 @@ test('patch: declares the host command and both isolated role presets', () => {
   assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-agent-preset'/)
   assert.match(reviewer, /id:\s*dk-boost-reviewer/)
   assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-executor-native'/)
-  assert.match(reviewer, /name:\s*'@local\/dk-dsh-helm\/boost\/policy'/)
+  assert.match(reviewer, /name:\s*'dk-dsh-helm\/boost\/policy'/)
   assert.match(reviewer, /role:\s*reviewer/)
   assert.doesNotMatch(
     reviewer,

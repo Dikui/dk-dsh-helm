@@ -53,7 +53,7 @@ function integrityError(role, cause) {
   const detail = cause instanceof Error ? cause.message : String(cause)
   return new Error(
     `boost-role: /boost ${role} could not install its tool boundary (${detail}). ` +
-      `Refusing to start /boost ${role} with broader permissions; check @local/dk-dsh-helm/boost integrity ` +
+      `Refusing to start /boost ${role} with broader permissions; check dk-dsh-helm/boost integrity ` +
       '(package exports, preset rows, and tool availability).',
     { cause },
   )

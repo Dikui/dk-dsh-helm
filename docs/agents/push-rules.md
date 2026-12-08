@@ -1,6 +1,6 @@
 # 推送规则
 
-`@local/dk-dsh-helm` 是唯一发布和安装的 DSH bundle，`packages/` 下仅保留各组件源码。推送目标为 `Dikui/dk-dsh-helm` 的 `main`。
+`dk-dsh-helm` 是唯一发布和安装的 DSH bundle，`packages/` 下仅保留各组件源码。推送目标为 `Dikui/dk-dsh-helm` 的 `main`。
 
 每次发版只确定一个版本号。即使只改一个组件，也须在同一提交中同步根目录 `VERSION`、`package.json` 的 `version` 以及 `package-lock.json` 的顶层和根包版本；任一处不一致，不得发版。从仓库根运行 `npm pack`，只交付 Helm 包。
 

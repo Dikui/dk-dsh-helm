@@ -7,7 +7,7 @@
 
 - insert:
     - id: dk-boost-command
-      name: '@local/dk-dsh-helm/boost'
+      name: 'dk-dsh-helm/boost'
 
     - id: preset-dk-boost-worker
       name: '@deepseek-ai/dsh-agent-preset'
@@ -52,7 +52,7 @@
               promoteOnTimeout: false
 
           - id: dk-boost-worker-role
-            name: '@local/dk-dsh-helm/boost/policy'
+            name: 'dk-dsh-helm/boost/policy'
             config:
               role: worker
 
@@ -81,6 +81,6 @@
               complete: true
 
           - id: dk-boost-reviewer-role
-            name: '@local/dk-dsh-helm/boost/policy'
+            name: 'dk-dsh-helm/boost/policy'
             config:
               role: reviewer

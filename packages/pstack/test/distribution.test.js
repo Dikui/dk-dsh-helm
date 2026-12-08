@@ -71,7 +71,7 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
     const plugins = interpolate({ baseUrl: join(temp, 'host.js') }, row.config.plugins)
     // Resolve the plugin through this consumer's node_modules, never back into the source tree.
     const consumerRequire = createRequire(join(temp, 'host.js'))
-    const policy = plugins.find(p => p.name === '@local/dk-dsh-helm/pstack')
+    const policy = plugins.find(p => p.name === 'dk-dsh-helm/pstack')
     assert.ok(policy, 'preset must mount the packed policy')
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(runtime).href

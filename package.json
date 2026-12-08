@@ -1,6 +1,6 @@
 {
-  "name": "@local/dk-dsh-helm",
-  "version": "0.0.23",
+  "name": "dk-dsh-helm",
+  "version": "0.0.24",
   "private": true,
   "description": "Helm bundles Boost, Swarm, Pstack and Teamwork for DeepSeek Harness.",
   "type": "module",
