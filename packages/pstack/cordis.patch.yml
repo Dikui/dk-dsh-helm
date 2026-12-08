@@ -9,7 +9,7 @@
         order: 6
         plugins:
           - id: pstack-policy
-            name: '@local/dk-dsh-pstack'
+            name: '@local/dk-dsh-helm/pstack'
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:

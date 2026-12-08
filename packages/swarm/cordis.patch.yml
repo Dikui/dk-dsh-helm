@@ -1,6 +1,6 @@
 - insert:
     - id: dk-swarm-host
-      name: '@local/dk-dsh-swarm'
+      name: '@local/dk-dsh-helm'
     - id: preset-swarm
       name: '@deepseek-ai/dsh-agent-preset'
       config:

@@ -104,7 +104,7 @@ function quotaFailureKind(failureValue) {
 /**
  * The runtime half of Swarm: membership, native child spawn/compensation,
  * wake delivery, turn guards and the read-only view. Board policy stays in
- * `@local/dk-dsh-swarm`'s core files (`board.js`/`channels.js`).
+ * Swarm's core files (`board.js`/`channels.js`).
  */
 export class SwarmHost {
   constructor({ ctx, store, state, channels, logger, makeMessage }) {

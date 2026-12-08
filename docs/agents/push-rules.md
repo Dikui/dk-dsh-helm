@@ -1,10 +1,10 @@
 # 推送规则
 
-`packages/` 下的插件按仓库统一发版，不单独升版。版本文件：`VERSION`。推送目标为 `Dikui/dk-dsh-helm` 的 `main`。
+`@local/dk-dsh-helm` 是唯一发布和安装的 DSH bundle，`packages/` 下仅保留各组件源码。推送目标为 `Dikui/dk-dsh-helm` 的 `main`。
 
-每次发版只确定一个版本号。即使只改了一个插件，也须在同一提交中同步根目录 `VERSION`、各插件 `package.json` 的 `version`，以及现有 `package-lock.json` 的顶层和根包版本；任一处不一致，不得发版。各插件仍可单独安装。
+每次发版只确定一个版本号。即使只改一个组件，也须在同一提交中同步根目录 `VERSION`、`package.json` 的 `version` 以及 `package-lock.json` 的顶层和根包版本；任一处不一致，不得发版。从仓库根运行 `npm pack`，只交付 Helm 包。
 
-以下是人工复核过的误报：非凭据的规格摘要和运行锁引用、测试输入和预期输出，以及两份依赖锁文件的文件名。每条规则只匹配指定路径及完整文本；修改后重新审查。
+根 `package-lock.json` 是统一安装的依赖锁。扫描器的路径豁免不支持根文件；遇到锁文件提示时，按实际依赖差异复核，不跳过内容扫描。以下是人工复核过的误报：非凭据的规格摘要和运行锁引用、测试输入和预期输出。每条规则只匹配指定路径及完整文本；修改后重新审查。
 
 ```safe-push-allow
 packages/teamwork/src/campaign.js ^    token[:] hashToken\('plan', \{ route, version, tasks[:] limited\.map\(t [=]> t\.id\) \}\),$
@@ -38,6 +38,4 @@ packages/boost/src/reveal.js ^  const token [=] exec ![=][=] null && typeof exec
 packages/boost/src/reveal.js ^  const token [=] execution\.token$
 packages/boost/test/roles.test.js ^    \['string token', \{ \.\.\.base, token[:] 'not-a-symbol' \}\],$
 packages/swarm/src/host-tools.js ^              token[:] exec\.token,$
-packages/swarm/package-lock.json ^packages/swarm/package-lock\.json$
-packages/teamwork/package-lock.json ^packages/teamwork/package-lock\.json$
 ```

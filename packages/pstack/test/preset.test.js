@@ -5,24 +5,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import * as policy from '../index.js'
+import * as policy from '@local/dk-dsh-helm/pstack'
 
-const packageRoot = new URL('../', import.meta.url)
-const read = path => readFile(new URL(path, packageRoot), 'utf8')
+const policyName = '@local/dk-dsh-helm/pstack'
+const pstackRoot = new URL('../', import.meta.url)
+const localRequire = createRequire(import.meta.url)
 
-test('installable bundle exports local artwork, locale and patch and ships private skill resources', async () => {
-  const pkg = JSON.parse(await read('package.json'))
-  assert.equal(pkg.name, '@local/dk-dsh-pstack')
-  assert.equal(pkg.engines.dsh, '0.2.2-rc.5')
-  assert.deepEqual(pkg.dependencies ?? {}, {})
-  assert.deepEqual(pkg.dsh, { bundle: { patch: './cordis.patch.yml' } })
-  for (const path of ['skills', 'README.md', 'LICENSE.upstream', 'UPSTREAM.md', 'locale', 'icon.svg', 'cordis.patch.yml', 'index.js']) {
-    assert.ok(pkg.files.map(value => value.replace(/\/$/, '')).includes(path), `missing package resource ${path}`)
-  }
-  assert.equal(pkg.exports['./icon'], pkg.icon)
-  assert.match(await read(pkg.icon), /viewBox="0 0 36 36"/)
+test('the Pstack subpath exposes its own artwork and bilingual metadata', async () => {
+  const read = subpath => readFile(localRequire.resolve(`${policyName}/${subpath}`), 'utf8')
+  assert.match(await read('icon'), /viewBox="0 0 36 36"/)
   for (const lang of ['en', 'zh']) {
-    const { meta } = JSON.parse(await read(pkg.exports['./locale/*.json'].replace('*', lang)))
+    const { meta } = JSON.parse(await read(`locale/${lang}.json`))
     assert.ok(meta.title && meta.description.includes('Pstack mode'))
   }
 })
@@ -33,14 +26,14 @@ const installed = { skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed DSH
 function composePreset(require) {
   const { loadOverlayPatches, composeEntries } = require('@deepseek-ai/dsh-app-boot')
   const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
-  const file = fileURLToPath(new URL('cordis.patch.yml', packageRoot))
+  const file = fileURLToPath(new URL('cordis.patch.yml', pstackRoot))
   const patches = loadOverlayPatches('dsh', file)
   const standard = { id: 'preset-standard', name: '@deepseek-ai/dsh-agent-preset', config: { id: 'standard', plugins: [] } }
   const [unchanged, row, ...other] = composeEntries([[{ insert: [standard] }], patches], assert.fail)
   assert.deepEqual(unchanged, standard)
   assert.deepEqual(other, [], 'no global prompt, tool or skill registrations')
   assert.equal(row.name, standard.name)
-  return { row, plugins: interpolate({ baseUrl: new URL('index.js', packageRoot) }, row.config.plugins) }
+  return { row, plugins: interpolate({ baseUrl: new URL('index.js', pstackRoot) }, row.config.plugins) }
 }
 
 test('DSH composes one mode, with a local skill root and native user and delegation tools', installed, () => {
@@ -53,11 +46,11 @@ test('DSH composes one mode, with a local skill root and native user and delegat
   function checkImports(rows) {
     for (const plugin of rows) {
       if (plugin.group) checkImports(plugin.config)
-      else (plugin.name === '@local/dk-dsh-pstack' ? createRequire(import.meta.url) : require).resolve(plugin.name)
+      else (plugin.name === policyName ? localRequire : require).resolve(plugin.name)
     }
   }
   checkImports(plugins)
-  assert.ok(plugins.some(p => p.name === '@local/dk-dsh-pstack'))
+  assert.ok(plugins.some(p => p.name === policyName))
   const native = name => plugins.filter(p => p.name === `@deepseek-ai/dsh-${name}`)
   const providers = native('skill-filesystem')
   assert.equal(providers.length, 1)
@@ -141,7 +134,7 @@ for (const modelInvocable of [true, false]) {
     await createScope(ctx, standard).ctx.plugin(filesystem, defaults)
     const preset = createScope(ctx, pstack)
     for (const row of composePreset(require).plugins) {
-      if (row.name === '@local/dk-dsh-pstack') await preset.ctx.plugin(policy, row.config)
+      if (row.name === policyName) await preset.ctx.plugin(policy, row.config)
       if (row.name === '@deepseek-ai/dsh-skill-filesystem') await preset.ctx.plugin(filesystem, row.config ?? defaults)
     }
     for (const agent of [standard, pstack]) {
@@ -156,7 +149,7 @@ for (const modelInvocable of [true, false]) {
       } else {
         const skill = await load('pstack-mode')
         assert.equal(skill.provider, 'pstack-bundled')
-        assert.equal(skill.resourceBase.path, fileURLToPath(new URL('skills/pstack-mode', packageRoot)))
+        assert.equal(skill.resourceBase.path, fileURLToPath(new URL('skills/pstack-mode', pstackRoot)))
         assert.match(skill.content, /\(adapter\.md\)/)
         assert.equal(catalog.find(s => s.name === 'pstack-mode').invocation.userInvocable, false)
       }

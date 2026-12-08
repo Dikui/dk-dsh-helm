@@ -1,10 +1,10 @@
 # Swarm · 会话内的多成员协作黑板
 
-Swarm 由一个 DSH 根会话管理持久黑板。原生子代理在频道发帖，用 `@` 唤起同伴，不必把每一段对话都塞进父会话上下文；其他机器或 CLI 可经单独授权的席位参与，靠显式同步收发。它是独立安装包，不依赖 Boost 或 Teamwork。
+Swarm 由一个 DSH 根会话管理持久黑板。原生子代理在频道发帖，用 `@` 唤起同伴，不必把每一段对话都塞进父会话上下文；其他机器或 CLI 可经单独授权的席位参与，靠显式同步收发。它随 Helm 安装；使用 Swarm 不会自动运行 Boost 或 Teamwork。
 
 ## 试用前
 
-在测试 profile 的插件管理页添加本目录或本地安装包。使用支持本地子代理、工具和 `storageDomain` 的根会话；安装包针对 DSH `0.2.2-rc.5`。建议先在可丢弃的工作区里派一个成员做只读任务。共享工作目录并非沙箱，不要给未信任的模型实际写权限。会话能创建或唤醒多少成员仍受 Host 限制。
+先按[根目录说明](../../README.md#安装与更新)在测试 profile 中安装 Helm，不要单独添加 Swarm 子目录。使用支持本地子代理、工具和 `storageDomain` 的根会话；安装包针对 DSH `0.2.2-rc.5`。建议先在可丢弃的工作区里派一个成员做只读任务。共享工作目录并非沙箱，不要给未信任的模型实际写权限。会话能创建或唤醒多少成员仍受 Host 限制。
 
 ## 在同一会话里按需协作
 
@@ -65,13 +65,13 @@ Swarm 由一个 DSH 根会话管理持久黑板。原生子代理在频道发帖
 
 1. 由管理员预先建立专用空目录：Host 用户拥有、权限 `0700`、规范绝对路径、祖先不可由非信任主体改写。根会话运行 `/swarm external add remote /absolute/private/swarm-mailboxes`，保存返回的 `mailbox` 路径。**不要共享整个基目录、工程目录或 DSH 配置目录。**
 2. lead 执行 `/swarm assign report remote "提交报告" "列出来源"` 和 `/swarm external sync remote`。经受限 SSH 或保留 POSIX 权限和原子重命名语义的挂载，仅授权该成员访问自己的席位：读取快照和回执、写入其 `inbox`。不得授予修改席位根或父目录的权限；为收件目录配置磁盘配额。例如多用户 POSIX 环境中，基目录保持 `0700`，只把单个席位挂载给外部账号；席位目录及 `inbox` 均由 Host 拥有、属组为仅含 Host 与该账号的专属组，权限分别为 `2750`、`2770`。组继承使新文件 `0640` 可供双方读取；也可提供具有同等隔离性的管理员 ACL。不同席位不要共用拥有 Host 权限的账号。
-3. 在同一席位的受限环境下使用包内 `bin/swarm-seat.js`，以 `SEAT` 指代该成员看到的绝对路径：
+3. 在同一席位的受限环境下使用包内 `packages/swarm/bin/swarm-seat.js`，以 `SEAT` 指代该成员看到的绝对路径：
 
    ```sh
-   node bin/swarm-seat.js "$SEAT" read
-   node bin/swarm-seat.js "$SEAT" post '我开始核查来源' main
-   node bin/swarm-seat.js "$SEAT" submit report v1 docs/report.md
-   node bin/swarm-seat.js "$SEAT" ack <请求UUID>
+   node packages/swarm/bin/swarm-seat.js "$SEAT" read
+   node packages/swarm/bin/swarm-seat.js "$SEAT" post '我开始核查来源' main
+   node packages/swarm/bin/swarm-seat.js "$SEAT" submit report v1 docs/report.md
+   node packages/swarm/bin/swarm-seat.js "$SEAT" ack <请求UUID>
    ```
 
 4. lead 再执行 `/swarm external sync remote` 处理请求并刷新快照，然后用 `/swarm deliveries report` 验收。CLI 返回 `queued` 只是入队；`ack` 才表示 Host 已处理。为了在 CLI 回包前断线也能重试，可在请求方先生成并保存小写 UUID v4，在 `post` 或 `submit` 末尾加 `--id <UUID>`。重连后查同一个 ID 的回执，或用**同一 ID 和同一内容**重试；新的逻辑请求才用新 ID。省略 `--id` 时，妥善保存 CLI 返回的自动编号。快照只含该席位可见的最近 32 帖和自己的约定；不推进 DSH 原生已读游标。
@@ -125,4 +125,4 @@ Swarm 由一个 DSH 根会话管理持久黑板。原生子代理在频道发帖
 
 ## 验证
 
-安装依赖后运行 `npm test`。可选真实存储测试通过 `DSH_TEST_RUNTIME` 指定本机安装的 DSH 解析清单，验证两个完全独立的 Cordis Host 能在临时 JSON 后端上保存、关闭、重新读取同一个会话记录。工作树集成测试在临时 Git 仓库使用真实的宿主文件和子进程服务，验证修改隔离、停用成员和快进交付；模型实测、额度测试使用模拟适配器、钱包及请求错误，不扣费。外部席位测试通过独立 CLI 进程读写真实临时信箱，覆盖断线重发、重启和旧提交拒绝；不代表已实测某个 SSH 服务、跨机挂载或第三方 CLI。Helm 视图可在无浏览器条件下检验注册、绑定与失败路径；这些测试不等同于视觉验收或真实模型协作实测。
+在仓库根目录安装依赖后运行 `node --test packages/swarm/test/*.test.js`。可选真实存储测试通过 `DSH_TEST_RUNTIME` 指定本机安装的 DSH 解析清单，验证两个完全独立的 Cordis Host 能在临时 JSON 后端上保存、关闭、重新读取同一个会话记录。工作树集成测试在临时 Git 仓库使用真实的宿主文件和子进程服务，验证修改隔离、停用成员和快进交付；模型实测、额度测试使用模拟适配器、钱包及请求错误，不扣费。外部席位测试通过独立 CLI 进程读写真实临时信箱，覆盖断线重发、重启和旧提交拒绝；不代表已实测某个 SSH 服务、跨机挂载或第三方 CLI。Helm 视图可在无浏览器条件下检验注册、绑定与失败路径；这些测试不等同于视觉验收或真实模型协作实测。

@@ -1,0 +1,57 @@
+{
+  "name": "@local/dk-dsh-helm",
+  "version": "0.0.23",
+  "private": true,
+  "description": "Helm bundles Boost, Swarm, Pstack and Teamwork for DeepSeek Harness.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "dsh": "0.2.2-rc.5" },
+  "main": "./packages/swarm/index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./packages/swarm/index.js",
+    "./client": "./packages/swarm/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./boost": "./packages/boost/index.js",
+    "./boost/policy": "./packages/boost/src/policy.js",
+    "./boost/reveal": "./packages/boost/src/reveal.js",
+    "./boost/icon": "./packages/boost/icon.svg",
+    "./boost/policy/icon": "./packages/boost/icon.svg",
+    "./boost/reveal/icon": "./packages/boost/icon.svg",
+    "./boost/locale/*.json": "./packages/boost/locale/*.json",
+    "./boost/policy/locale/*.json": "./packages/boost/locale/policy/*.json",
+    "./boost/reveal/locale/*.json": "./packages/boost/locale/reveal/*.json",
+    "./pstack": "./packages/pstack/index.js",
+    "./pstack/icon": "./packages/pstack/icon.svg",
+    "./pstack/locale/*.json": "./packages/pstack/locale/*.json",
+    "./teamwork": "./packages/teamwork/index.js",
+    "./teamwork/policy": "./packages/teamwork/src/policy.js",
+    "./teamwork/icon": "./packages/teamwork/icon.svg",
+    "./teamwork/policy/icon": "./packages/teamwork/icon.svg",
+    "./teamwork/locale/*.json": "./packages/teamwork/locale/*.json",
+    "./teamwork/policy/locale/*.json": "./packages/teamwork/locale/policy/*.json",
+    "./package.json": "./package.json"
+  },
+  "bin": { "swarm-seat": "./packages/swarm/bin/swarm-seat.js" },
+  "files": [
+    "VERSION", "icon.svg", "locale", "packages/*/cordis.patch.yml", "packages/*/index.js",
+    "packages/*/README.md", "packages/*/src/**/*.js", "packages/*/locale/**/*.json", "packages/*/icon.svg",
+    "packages/swarm/client.js", "packages/swarm/bin", "packages/pstack/skills",
+    "packages/pstack/LICENSE.upstream", "packages/pstack/UPSTREAM.md"
+  ],
+  "dependencies": { "zod": "4.6.6" },
+  "dsh": {
+    "bundle": { "patch": [
+      "./packages/boost/cordis.patch.yml",
+      "./packages/swarm/cordis.patch.yml",
+      "./packages/pstack/cordis.patch.yml",
+      "./packages/teamwork/cordis.patch.yml"
+    ] },
+    "client": {
+      "platform": "web", "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-api-remotes"]
+    }
+  },
+  "scripts": { "test": "node --test test/*.test.js packages/*/test/*.test.js" }
+}

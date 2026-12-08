@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dk-dsh-swarm',
+  id: '@local/dk-dsh-helm',
   factory(require) {
     const React = require('react'), h = React.createElement;
     const ns = 'dkSwarm', pages = ['overview','board','members','graph','options'];

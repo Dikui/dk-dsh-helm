@@ -1,10 +1,10 @@
 # Teamwork · 先冻结规格，再让多角色协作
 
-Teamwork 面向需要多轮验证的工程任务。Host 保存目标、规格版本、问题账本和验收记录，不靠某一位模型“记得”旧问题。它是独立的 DSH 插件，不依赖 Swarm 或 Boost。
+Teamwork 面向需要多轮验证的工程任务。Host 保存目标、规格版本、问题账本和验收记录，不靠某一位模型“记得”旧问题。它随 Helm 安装，运行时不依赖 Swarm 或 Boost。
 
 ## 第一次运行
 
-在测试 profile 的插件管理页添加本目录或安装包，从允许本地子代理、原生工具和持久存储的**根会话**开始。先切到可丢弃的工程副本。安装包面向 DSH `0.2.2-rc.5`。在输入框发送如下多行命令（去掉代码围栏），例中的测试命令必须已在你的工程中存在：
+先按[根目录说明](../../README.md#安装与更新)在测试 profile 中安装 Helm，从允许本地子代理、原生工具和持久存储的**根会话**开始。先切到可丢弃的工程副本。安装包面向 DSH `0.2.2-rc.5`。在输入框发送如下多行命令（去掉代码围栏），例中的测试命令必须已在你的工程中存在：
 
 ```text
 /teamwork skip --mode swe-light 修复负数价格被接受的问题；不要改现有验收测试。
@@ -25,4 +25,4 @@ Teamwork 面向需要多轮验证的工程任务。Host 保存目标、规格版
 
 ## 验证
 
-安装依赖后运行 `npm test`。可选真实存储测试接受 `DSH_TEST_RUNTIME`（本机 DSH 安装中的包解析清单）；在 Desktop ASAR 内需用 `ELECTRON_RUN_AS_NODE=1` 配合该 Desktop 的可执行文件运行测试。该测试只在临时目录建立新 Backend，不访问日常 profile。
+在仓库根目录安装依赖后运行 `node --test packages/teamwork/test/*.test.js`。可选真实存储测试接受 `DSH_TEST_RUNTIME`（本机 DSH 安装中的包解析清单）；在 Desktop ASAR 内需用 `ELECTRON_RUN_AS_NODE=1` 配合该 Desktop 的可执行文件运行测试。该测试只在临时目录建立新 Backend，不访问日常 profile。

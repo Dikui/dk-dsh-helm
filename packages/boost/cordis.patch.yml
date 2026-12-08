@@ -1,13 +1,13 @@
 # /boost roles: one Host entrypoint and two isolated agent presets.
 #
-# The Host row is the `/boost` command entrypoint (package root export). It
+# The Host row is the `/boost` command entrypoint (Helm's ./boost export). It
 # reserves the reviewer child id, arms the reveal callback, and drives the
 # worker/reviewer run. The role rows live inside their presets and are scoped:
 # the Host and every existing preset keep their current tools.
 
 - insert:
     - id: dk-boost-command
-      name: '@local/dk-dsh-boost'
+      name: '@local/dk-dsh-helm/boost'
 
     - id: preset-dk-boost-worker
       name: '@deepseek-ai/dsh-agent-preset'
@@ -52,7 +52,7 @@
               promoteOnTimeout: false
 
           - id: dk-boost-worker-role
-            name: '@local/dk-dsh-boost/policy'
+            name: '@local/dk-dsh-helm/boost/policy'
             config:
               role: worker
 
@@ -81,6 +81,6 @@
               complete: true
 
           - id: dk-boost-reviewer-role
-            name: '@local/dk-dsh-boost/policy'
+            name: '@local/dk-dsh-helm/boost/policy'
             config:
               role: reviewer

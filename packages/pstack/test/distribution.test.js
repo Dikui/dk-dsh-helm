@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const pstack = 'packages/pstack'
 
-test('the installable bundle ships only native Pstack mode', async t => {
+test('the Helm tarball ships Pstack as a native mode, not a standalone solver', async t => {
   const parent = realpathSync(tmpdir())
   const temp = realpathSync(mkdtempSync(join(parent, 'pstack-dist-')))
   t.after(() => {
@@ -24,30 +25,35 @@ test('the installable bundle ships only native Pstack mode', async t => {
   })
   const [pack] = JSON.parse(output)
   const files = pack.files.map(({ path }) => path)
-  const entry = 'skills/pstack-mode'
-  assert.deepEqual(files.filter(path => path.endsWith('/SKILL.md')), [`${entry}/SKILL.md`])
+  const entry = `${pstack}/skills/pstack-mode`
+  assert.deepEqual(files.filter(path => path.startsWith(`${pstack}/`) && path.endsWith('/SKILL.md')), [`${entry}/SKILL.md`])
   for (const path of [
-    `${entry}/adapter.md`, `${entry}/references/playbooks/bug-fix.md`,
-    `${entry}/references/playbooks/investigation.md`, 'LICENSE.upstream', 'UPSTREAM.md',
-    'README.md', 'cordis.patch.yml',
+    `${pstack}/README.md`, `${pstack}/cordis.patch.yml`, `${entry}/adapter.md`,
+    `${entry}/references/playbooks/bug-fix.md`, `${entry}/references/playbooks/investigation.md`,
   ]) assert.ok(files.includes(path), `missing from tarball: ${path}`)
   const archive = join(temp, pack.filename)
   assert.equal(dirname(archive), temp)
-  const installed = join(temp, 'node_modules', '@local', 'dk-dsh-pstack')
+  const installed = join(temp, 'node_modules', '@local', 'dk-dsh-helm')
   mkdirSync(installed, { recursive: true })
   execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', installed], { timeout: 15000 })
-  // Check what a consumer can actually open outside the source checkout.
-  for (const path of files.filter(path => path.startsWith('skills/'))) {
+  // Use the source tree as the inventory so an omitted playbook also fails this check.
+  const resources = readdirSync(join(root, entry), { recursive: true, withFileTypes: true })
+  for (const file of resources.filter(file => file.isFile())) {
+    const source = join(file.parentPath, file.name)
+    const path = relative(root, source)
+    assert.deepEqual(readFileSync(join(installed, path)), readFileSync(source), path)
+  }
+  for (const name of ['LICENSE.upstream', 'UPSTREAM.md']) {
+    const path = join(pstack, name)
     assert.deepEqual(readFileSync(join(installed, path)), readFileSync(join(root, path)), path)
   }
-  assert.equal(pack.version, readFileSync(new URL('../../../VERSION', import.meta.url), 'utf8').trim())
 
-  // Native-only Pstack: the installation archive must not ship a standalone runner.
   const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
-  assert.deepEqual({
-    hasBin: Object.hasOwn(manifest, 'bin'),
-    hasSolver: existsSync(join(installed, 'solver')),
-  }, { hasBin: false, hasSolver: false })
+  assert.deepEqual(Object.keys(manifest.bin), ['swarm-seat'])
+  assert.ok(!existsSync(join(installed, pstack, 'solver')))
+  assert.ok(!existsSync(join(installed, 'solver')))
+  const patch = `./${pstack}/cordis.patch.yml`
+  assert.ok(Array.isArray(manifest.dsh.bundle.patch) && manifest.dsh.bundle.patch.includes(patch), `missing Pstack preset: ${patch}`)
 
   const runtime = process.env.DSH_TEST_RUNTIME
   await t.test('installed DSH discovers and reads the packed entry from a separate consumer workspace', {
@@ -60,12 +66,12 @@ test('the installable bundle ships only native Pstack mode', async t => {
     const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
     const workspace = join(temp, 'consumer')
     mkdirSync(workspace)
-    const patches = loadOverlayPatches('dsh', join(installed, 'cordis.patch.yml'))
+    const patches = loadOverlayPatches('dsh', join(installed, patch))
     const [row] = composeEntries([patches], assert.fail)
     const plugins = interpolate({ baseUrl: join(temp, 'host.js') }, row.config.plugins)
     // Resolve the plugin through this consumer's node_modules, never back into the source tree.
     const consumerRequire = createRequire(join(temp, 'host.js'))
-    const policy = plugins.find(p => p.name === pack.name)
+    const policy = plugins.find(p => p.name === '@local/dk-dsh-helm/pstack')
     assert.ok(policy, 'preset must mount the packed policy')
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(runtime).href

@@ -27,7 +27,7 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     return promise;
   };
   vm.runInNewContext(source,{window:{__ModuleLoader__:{load(v){pkg=v;}}},document:doc,fetch,AbortController,setTimeout,clearTimeout});
-  assert.equal(pkg.id,'@local/dk-dsh-swarm');
+  assert.equal(pkg.id,'@local/dk-dsh-helm');
   const mod=pkg.factory(key=>{
     assert.equal(key,'react');return ui.react;
   });
