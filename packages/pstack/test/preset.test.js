@@ -11,6 +11,13 @@ const policyName = 'dk-dsh-helm/pstack'
 const pstackRoot = new URL('../', import.meta.url)
 const localRequire = createRequire(import.meta.url)
 
+// The Loader interpolates `!!js` against a real Context, which always answers get().
+// Stub profileContext so a preset guard resolves the way it does at boot.
+const loaderContext = (baseUrl, startedBundles = []) => ({
+  baseUrl,
+  get: name => (name === 'profileContext' ? { startedBundles } : undefined),
+})
+
 test('the Pstack subpath exposes its own artwork and bilingual metadata', async () => {
   const read = subpath => readFile(localRequire.resolve(`${policyName}/${subpath}`), 'utf8')
   assert.match(await read('icon'), /viewBox="0 0 36 36"/)
@@ -33,7 +40,7 @@ function composePreset(require) {
   assert.deepEqual(unchanged, standard)
   assert.deepEqual(other, [], 'no global prompt, tool or skill registrations')
   assert.equal(row.name, standard.name)
-  return { row, plugins: interpolate({ baseUrl: new URL('index.js', pstackRoot) }, row.config.plugins) }
+  return { row, plugins: interpolate(loaderContext(new URL('index.js', pstackRoot)), row.config.plugins) }
 }
 
 test('DSH composes one mode, with a local skill root and native user and delegation tools', installed, () => {

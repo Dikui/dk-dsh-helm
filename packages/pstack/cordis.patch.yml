@@ -72,10 +72,16 @@
               compaction: true
               toolResultPruner: true
             config:
+              # billion-context (bili) owns compression wherever it is installed:
+              # its wire guard refuses dsh's native compaction calls, and its preset
+              # coverage only reaches preset-standard/ptc/minimal/cordis, so these
+              # two rows must not compete with it inside this preset.
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                disabled: !!js ctx.get('profileContext')?.startedBundles?.includes('billion-context')
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+                disabled: !!js ctx.get('profileContext')?.startedBundles?.includes('billion-context')
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:

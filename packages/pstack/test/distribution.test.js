@@ -70,7 +70,11 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
     mkdirSync(workspace)
     const patches = loadOverlayPatches('dsh', join(installed, patch))
     const [row] = composeEntries([patches], assert.fail)
-    const plugins = interpolate({ baseUrl: join(temp, 'host.js') }, row.config.plugins)
+    // The Loader interpolates `!!js` against a real Context, which always answers get().
+    const plugins = interpolate({
+      baseUrl: join(temp, 'host.js'),
+      get: name => (name === 'profileContext' ? { startedBundles: [] } : undefined),
+    }, row.config.plugins)
     // Resolve the plugin through this consumer's node_modules, never back into the source tree.
     const consumerRequire = createRequire(join(temp, 'host.js'))
     const policy = plugins.find(p => p.name === 'dk-dsh-helm/pstack')
