@@ -13,6 +13,17 @@ const posix = typeof process.getuid === 'function';
 const cli = fileURLToPath(new URL('../bin/swarm-seat.js', import.meta.url));
 const exec = promisify(execFile);
 
+// Apply an administrator-provisioned directory mode and report what the OS
+// actually stored. Some sandboxes (notably macOS seatbelt) silently clear
+// S_ISGID while chmod still reports success, so the provisioning capability is
+// an environment fact, not a bridge behavior. A host that stores setgid must
+// still end up with exactly 2750/2770; otherwise the only tolerated difference
+// is that one missing bit.
+async function provision(dir, mode) {
+  await chmod(dir, mode);
+  return (await stat(dir)).mode & 0o7777;
+}
+
 // Exercise the real file and process boundaries without requiring sudo or a
 // second account. UID equivalence is NOT an isolation test; assert the group
 // and other bits used by the separately provisioned per-seat group instead.
@@ -21,8 +32,15 @@ test('strict umask: request, snapshot and ack are private-group readable, never 
   t.after(() => rm(base, { recursive: true, force: true }));
   const seat = await createMailbox(base);
   const inbox = path.join(seat, 'inbox');
-  await chmod(seat, 0o2750);
-  await chmod(inbox, 0o2770);
+  const seatMode = await provision(seat, 0o2750);
+  const inboxMode = await provision(inbox, 0o2770);
+  const seatSetgid = (seatMode & 0o2000) !== 0;
+  const inboxSetgid = (inboxMode & 0o2000) !== 0;
+  if (!seatSetgid || !inboxSetgid) {
+    t.diagnostic('platform cleared directory setgid during provisioning; preserving the applied mode is still asserted');
+  }
+  assert.equal(seatMode, seatSetgid ? 0o2750 : 0o750, 'seat provisioning stores no unexpected bit');
+  assert.equal(inboxMode, inboxSetgid ? 0o2770 : 0o770, 'inbox provisioning stores no unexpected bit');
   const mask = process.umask(0o077); // Inherited by the independent CLI.
   try {
     const group = (await stat(seat)).gid;
@@ -43,8 +61,8 @@ test('strict umask: request, snapshot and ack are private-group readable, never 
     assert.equal(ack.ok, true);
     assert.equal(ack.seq, 7);
     assert.equal((await stat(base)).mode & 0o777, 0o700);
-    assert.equal((await stat(seat)).mode & 0o7777, 0o2750);
-    assert.equal((await stat(inbox)).mode & 0o7777, 0o2770);
+    assert.equal((await stat(seat)).mode & 0o7777, seatMode, 'the bridge must not change the seat mode');
+    assert.equal((await stat(inbox)).mode & 0o7777, inboxMode, 'the bridge must not change the inbox mode');
     assert.equal(process.umask(), 0o077, 'the bridge did not change the process-wide umask');
   } finally { process.umask(mask); }
 });
