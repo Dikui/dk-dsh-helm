@@ -116,7 +116,7 @@ function createRoleGuard(role, allowed) {
 export function apply(ctx, config) {
   const role = readRole(config)
   const tools = ctx?.tools
-  for (const method of ['restrict', 'guard', 'definitions']) {
+  for (const method of ['restrict', 'guard', 'getAll']) {
     if (tools === null || typeof tools !== 'object' || typeof tools[method] !== 'function') {
       throw new Error(`teamwork-role: ctx.tools service with ${method}() is required`)
     }
@@ -128,11 +128,11 @@ export function apply(ctx, config) {
 
   try {
     try {
-      const globals = tools.definitions(undefined)
-      if (!Array.isArray(globals)) throw new Error('tools.definitions(undefined) did not return an array')
+      const globals = tools.getAll()
+      if (!Array.isArray(globals)) throw new Error('tools.getAll() did not return an array')
       const names = [...new Set(globals.map(definition => definition?.name))]
       if (names.some(toolName => typeof toolName !== 'string')) {
-        throw new Error('tools.definitions(undefined) returned a tool without a name')
+        throw new Error('tools.getAll() returned a tool without a name')
       }
       const deny = names.filter(toolName => toolName !== RESERVED_TRANSPORT && !allowed.has(toolName))
       restricted = tools.restrict({ deny })

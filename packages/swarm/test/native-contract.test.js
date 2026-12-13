@@ -71,10 +71,14 @@ async function nativeHarness() {
     records.set(k, structuredClone(state));
     return result;
   } };
-  const tools = {};
   let command;
+  let registry;
   const ctx = {
-    commands: { register: def => { command = def; } }, tools: { register: def => { tools[def.name] = def; } },
+    commands: { register: def => { command = def; } },
+    tools: {
+      effect: fn => { fn(); return () => {}; },
+      include: value => { registry = value; return () => {}; },
+    },
     subagents: { rootOf: () => root }, agents: { get: id => id === root.id ? root : null },
     workingDirectory: { ensure: async () => '/workspace', get: () => '/workspace' },
   };
@@ -83,6 +87,7 @@ async function nativeHarness() {
   const host = new SwarmHost({ ctx, store, state });
   registerSwarmCommands(host);
   registerSwarmTools(host);
+  const tools = Object.fromEntries(registry.getAll().map(definition => [definition.name, definition]));
   return { host, state, root, subagents: ctx.subagents, tools, run: rawInput => command.handler({ agent: root, rawInput }) };
 }
 

@@ -168,61 +168,65 @@ test('installed Connection: signed browser owner can use Helm with trusted hosts
     fibers.push(swarm);
 
     const base = host.webServer.getOrigin();
-    // Equivalent to the Desktop/browser owner's index exchange, without a GUI.
-    function exchange(path) {
-      let cookie;
-      const url = new URL(host.connection.authenticatedUrl(`${base}${path}`));
-      const req = { method: 'GET', url: url.pathname + url.search, headers: { host: url.host } };
-      const res = { writeHead(status, headers) {
-        assert.equal(status, path === '/' ? 303 : 302);
-        cookie = headers['set-cookie'].split(';', 1)[0];
-      }, end() {} };
-      if (path === '/') host.connection.authorizeIndex(req, res);
-      else host.connection.authorizeConnect(req, res);
-      return cookie;
-    }
+    // Connection's authentication registry is the public seam a credential
+    // provider uses; no browser session or signing key is needed for the guard.
+    const viewerPeer = host.connection.createPeer({ principal: { kind: 'share-viewer' } });
+    t.after(async () => { await viewerPeer.dispose().catch(() => {}); });
+    const disposeAuth = host.connection.authentication.register({
+      authenticate(request) {
+        // The route carrier may hand the provider a plain header map instead of a Headers instance.
+        const kind = typeof request.headers?.get === 'function'
+          ? request.headers.get('x-dk-test-peer')
+          : request.headers?.['x-dk-test-peer'];
+        if (kind === 'owner') return host.connection.browserPeer;
+        if (kind === 'viewer') return viewerPeer;
+        return undefined;
+      },
+    });
+    t.after(() => disposeAuth());
+    const ownerHeaders = { 'x-dk-test-peer': 'owner' };
     const url = new URL('api/dk-swarm/liveView', base);
     const read = (headers = {}) => fetch(url, { method: 'POST', body: JSON.stringify(payload),
       headers: { 'content-type': 'application/json', ...headers }, signal });
     assert.equal((await read({ 'x-forwarded-host': url.host })).status, 401);
-    const cookie = exchange('/');
-    assert.equal((await read({ cookie: `${cookie}x` })).status, 401);
-    const owner = await read({ cookie, origin: base });
+    const owner = await read({ ...ownerHeaders, origin: base });
     assert.equal(owner.status, 200);
     assert.equal((await owner.json()).value.view.title, 'Local board');
     assert.equal(owner.headers.get('cache-control'), 'no-store');
-    assert.equal((await read({ cookie, origin: 'https://foreign.invalid' })).status, 403);
-    const apiOwner = await read({ cookie: exchange('/connect') });
+    assert.equal((await read({ ...ownerHeaders, origin: 'https://foreign.invalid' })).status, 403);
+    const apiOwner = await read({ 'x-dk-test-peer': 'viewer' });
     assert.equal(apiOwner.status, 403);
-    assert.equal((await apiOwner.json()).error.code, 'swarm/forbidden');
-    assert.equal((await read({ cookie, 'content-type': 'text/plain' })).status, 400);
+    // 0.3 Connection rejects non-owner Peers for exact Fetch routes before the
+    // route handler runs, so the body is the pipeline's plain-text refusal.
+    assert.equal(await apiOwner.text(), 'forbidden');
+    assert.equal((await read({ ...ownerHeaders, 'content-type': 'text/plain' })).status, 400);
     // A cached/shared page must not sidestep Connection's in-process Peer check,
     // even when its Fetch request carries a valid owner cookie.
     const viewer = host.connection.createPeer({ principal: { kind: 'share-viewer' } });
     try {
-      const request = new Request(url, { method: 'POST', headers: { cookie, host: url.host } });
+      const request = new Request(url, { method: 'POST', headers: { host: url.host } });
       const denied = await host.connection.createSharedFetchHandler('/api').fetch(request, viewer);
       assert.equal(denied.status, 403);
     } finally { await viewer.dispose(); }
     const foreignHost = new Request(url, { method: 'POST', headers: {
-      cookie, host: 'foreign.invalid', 'x-forwarded-host': url.host,
+      host: 'foreign.invalid', 'x-forwarded-host': url.host,
     } });
     assert.equal((await host.connection.createSharedFetchHandler('/api').fetch(foreignHost, host.connection.browserPeer)).status, 403);
     const rpc = (path, body) => fetch(new URL(`api/dk-swarm/${path}`, base), { method: 'POST',
-      headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      headers: { ...ownerHeaders, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await rpc('mode', { sessionId: 'root', enabled: true })).status, 404);
     const finishBody = { sessionId: 'root', runNumber: 2 };
     const finish = (headers = {}) => fetch(new URL('api/dk-swarm/finish', base), { method: 'POST',
       headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(finishBody) });
     assert.equal((await finish()).status, 401);
-    assert.equal((await finish({ cookie, origin: 'https://foreign.invalid' })).status, 403);
+    assert.equal((await finish({ ...ownerHeaders, origin: 'https://foreign.invalid' })).status, 403);
     assert.deepEqual(finished, []);
     assert.deepEqual(await (await rpc('finish', finishBody)).json(), { ok: true, value: { failed: [], failedCount: 0 } });
     assert.deepEqual(finished, [['root', 2]]);
     assert.equal((await rpc('launch', { sessionId: 'root', task: 'finish the documentation' })).status, 404);
     assert.equal((await rpc('status', { sessionId: 'root', enabled: true })).status, 400);
     assert.deepEqual(await (await rpc('status', { sessionId: 'root' })).json(), { ok: true, value: { running: false, hasBoard: true } });
-    assert.equal((await fetch(url, { headers: { cookie } })).status, 404);
+    assert.equal((await fetch(url, { headers: ownerHeaders })).status, 404);
     await swarm.dispose(); fibers.pop();
-    assert.equal((await read({ cookie })).status, 404);
+    assert.equal((await read(ownerHeaders)).status, 404);
   });

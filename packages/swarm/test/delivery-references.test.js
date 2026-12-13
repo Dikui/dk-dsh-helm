@@ -16,12 +16,17 @@ function setup() {
   assert.ok(act(lead.id, lead.id, {type:'add', member:{sessionId:owner.id, name:'writer', role:'worker'}}).result.ok);
   assert.ok(act(lead.id, lead.id, {type:'assignDelivery', owner:owner.id, taskId:'notes', deliverable:'Report', criterion:'Includes references'}).result.ok);
   let tool;
+  let registry;
   const host = {
-    ctx:{tools:{register(def) { if (def.name === 'swarm_delivery') tool = def; }}},
+    ctx:{tools:{
+      effect(fn) { fn(); return () => {}; },
+      include(value) { registry = value; return () => {}; },
+    }},
     ensureMember:agent => ({board, rootId:lead.id, self:board.members[agent.id], isRoot:agent.id === lead.id}),
     state:{act, rootAgent:() => null}, steerRoot:async () => false,
   };
   registerSwarmTools(host);
+  tool = registry.getAll().find(definition => definition.name === 'swarm_delivery');
   return {
     lead, owner, tool,
     submit:async words => JSON.parse((await coordinationCommand(host, {agent:owner}, 'submit', ['notes', ...words])).text).delivery,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -36,6 +36,8 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
   const installed = join(temp, 'node_modules', '@local', 'dk-dsh-helm')
   mkdirSync(installed, { recursive: true })
   execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', installed], { timeout: 15000 })
+  // Let the consumer resolve the package by the name its exports use.
+  symlinkSync(installed, join(temp, 'node_modules', 'dk-dsh-helm'), 'dir')
   // Use the source tree as the inventory so an omitted playbook also fails this check.
   const resources = readdirSync(join(root, entry), { recursive: true, withFileTypes: true })
   for (const file of resources.filter(file => file.isFile())) {
@@ -76,7 +78,9 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(runtime).href
     try {
-      await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
+      await ctx.plugin(require('@deepseek-ai/dsh-session-data').SessionDataService)
+    await ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry)
+    await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
       await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
       const key = {}, agent = {}
       const preset = createScope(ctx, key)

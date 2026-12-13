@@ -18,7 +18,7 @@
         order: 30
         plugins:
           - id: dk-teamwork-implementer-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
           - id: dk-teamwork-implementer-persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -59,7 +59,7 @@
         order: 31
         plugins:
           - id: dk-teamwork-explorer-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
           - id: dk-teamwork-explorer-persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -94,7 +94,7 @@
         order: 32
         plugins:
           - id: dk-teamwork-reviewer-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
           - id: dk-teamwork-reviewer-persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -131,7 +131,7 @@
         order: 33
         plugins:
           - id: dk-teamwork-auditor-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
           - id: dk-teamwork-auditor-persona
             name: '@deepseek-ai/dsh-persona'
             config:

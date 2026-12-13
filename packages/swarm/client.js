@@ -549,7 +549,7 @@ window.__ModuleLoader__.load({
       return root && status ? h('button',{type:'button',className:status==='history'?'dk-helm-btn':'dk-helm-running',title:t('openBoard'),onClick:openBoard},t(status)) : null;
     }
     function RunningStatusSlot(props){return h(RunningStatus,{...props,key:props.sessionId});}
-    return {inject:['slots','locale','remote','remote.session','uiConversation'],apply(ctx){
+    return {inject:['slots','locale','remote','remote.models','uiConversation'],apply(ctx){
       ctx.effect(()=>ctx.locale.register(ns,dictionaries)); const t=ctx.locale.bind(ns);
       const statusWakes=new Map();
       const wakeStatus=id=>statusWakes.get(id)?.();
@@ -560,7 +560,7 @@ window.__ModuleLoader__.load({
         });
         return ()=>{if (statusWakes.get(sessionId)===wake) statusWakes.delete(sessionId);unsub();};
       };
-      const modelCatalog=()=>ctx.remote.session.modelCatalog();
+      const modelCatalog=()=>ctx.remote.models.catalog();
       function bindBoard(sessionId) {
         return {boardOwner:sessionId, modelCatalog, loadBoard:(cursor,signal)=>postSwarm('liveView',{sessionId,cursor},signal),
           async finishRun(runNumber,signal){

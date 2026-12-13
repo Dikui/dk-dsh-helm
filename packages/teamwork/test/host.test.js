@@ -220,6 +220,9 @@ function fakeTools(globals) {
       state.guards.push(fn)
       return { dispose() {} }
     },
+    getAll() {
+      return state.definitions
+    },
     definitions(agent) {
       return agent === undefined ? state.definitions : state.definitions
     },
@@ -350,6 +353,7 @@ function commandHarness({ responses, hangImplementerFirst = false, storageDomain
       contains: (root, target) => String(target.path).startsWith(String(root.path)),
     },
     tools: {
+      get: () => ({}),
       executable: () => true,
       execute: async ({ calls }) => ({
         results: calls.map(call => {

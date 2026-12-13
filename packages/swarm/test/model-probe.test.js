@@ -10,7 +10,7 @@ function root() {
   return { session: { id: 'root', snapshotEvents: () => [], requestHeader: () => ({ config: route }) } };
 }
 
-// Shape of DSH 0.2.2-rc.5's registration-bound one-shot call; never contacts an adapter.
+// Shape of DSH 0.3.0-rc.1's registration-bound one-shot call; never contacts an adapter.
 function nativeLlm({ stream, prepare } = {}) {
   const configs = [], requests = [];
   return {

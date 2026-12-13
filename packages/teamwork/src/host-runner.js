@@ -87,7 +87,7 @@ function taskRole(task) {
  */
 export async function executeCampaign({ ctx, handle, agent, cwd, signal, runId, control, leaseToken }) {
   if (ctx.subagents.rootOf(agent) !== agent) throw new Error('Start /teamwork from a root session.')
-  if (!ctx.tools.executable('bash', agent) || !ctx.tools.executable('read', agent)) {
+  if (!parentToolAvailable(ctx, 'bash', agent) || !parentToolAvailable(ctx, 'read', agent)) {
     throw new Error('The parent preset must allow the native bash and read tools for the acceptance check and evidence sampling.')
   }
 
@@ -568,4 +568,20 @@ export function summarize(state, acceptance, warnings = []) {
   if (warnings.length > 0) lines.push('Warnings:', ...warnings.slice(0, 8).map(warning => `- ${warning}`))
   lines.push(`Next: /teamwork status ${state.runId}`)
   return lines.join('\n')
+}
+
+/**
+ * Whether the owning Agent currently sees a tool.
+ * 0.3 replaced `ctx.tools.executable(name, agent)` with a registry lookup.
+ * @param {object} ctx - command context.
+ * @param {string} name - tool name.
+ * @param {object} agent - Agent whose selected tool root applies.
+ * @returns {boolean} true when the Agent's tool root offers the tool.
+ */
+function parentToolAvailable(ctx, name, agent) {
+  try {
+    return ctx.tools.get(name, agent) !== undefined
+  } catch {
+    return false
+  }
 }

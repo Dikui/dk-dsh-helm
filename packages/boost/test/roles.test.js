@@ -29,7 +29,7 @@ function policyContext(service, events = []) {
 function toolsService(globals = [], overrides = {}) {
   const calls = { definitions: [], register: [], restrict: [], guard: [] }
   const service = {
-    definitions(scope) {
+    getAll(scope) {
       calls.definitions.push(scope)
       return globals.map(name => ({ name }))
     },
@@ -503,7 +503,7 @@ test('patch: declares the host command and both isolated role presets', () => {
   const worker = patch.slice(workerAt, reviewerAt)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-agent-preset'/)
   assert.match(worker, /id:\s*dk-boost-worker/)
-  assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-executor-native'/)
+  assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-registry-native'/)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-fs'/)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-fs-search'/)
   assert.match(worker, /name:\s*'@deepseek-ai\/dsh-tool-bash'/)
@@ -515,7 +515,7 @@ test('patch: declares the host command and both isolated role presets', () => {
   const reviewer = patch.slice(reviewerAt)
   assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-agent-preset'/)
   assert.match(reviewer, /id:\s*dk-boost-reviewer/)
-  assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-executor-native'/)
+  assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-registry-native'/)
   assert.match(reviewer, /name:\s*'dk-dsh-helm\/boost\/policy'/)
   assert.match(reviewer, /role:\s*reviewer/)
   assert.doesNotMatch(

@@ -26,7 +26,12 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     const ctx = new Context(), fibers = [], agents = new Map();
     // The installed CommandRuntime does not drive a model by itself. Record exactly
     // what the plugin hands the root inbox; the scripted worker uses the real tool registry below.
-    const root = { id: 'root-1', status: 'idle', session: { append() {} }, steers: [], turns: [],
+    // dsh-session-data's assembleContextFor() reads the session's view (header + event snapshot);
+    // the minimal fake session therefore exposes a readonly view with no events.
+    const sessionView = { header: { id: 'root-1' }, seq: 0, inheritedEventCount: 0,
+      snapshotEvents: () => [], eventAt: () => undefined };
+    const rootSession = { append() {}, readonlyView: () => sessionView };
+    const root = { id: 'root-1', status: 'idle', session: rootSession, steers: [], turns: [],
       inbox: { hasPending: false, remove: () => false }, runMaintenance: fn => fn(signal),
       followup(message) { this.turns.push(message); }, steer(message) { this.steers.push(message); } };
     agents.set(root.id, root);
@@ -75,7 +80,10 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
     };
     const provide = (key, value) => { ctx.provide(key); ctx.set(key, value); };
     const { assembleContextFor } = require('@deepseek-ai/dsh-agent');
-    const promptText = async agent => (await ctx.systemPrompt.assemble(assembleContextFor(agent, signal)))
+    // Synthetic agents in these assertions have no session of their own; borrow the root's view so the
+    // request has the session cell the prompt assembler expects.
+    const withSession = agent => agent.session === undefined ? { ...agent, session: rootSession } : agent
+    const promptText = async agent => (await ctx.systemPrompt.assemble(assembleContextFor(withSession(agent), signal)))
       .sections.map(section => section.text).join('\n');
     provide('subagents', subagents);
     provide('agentPresets', { presetForSession: session => session === root.session ? 'swarm' : 'standard' });
@@ -85,25 +93,21 @@ test('installed runtime: gated Swarm commands and tools, durable cursors and rep
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage').default)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage-json'), { root: temp })); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-storage-domain'), { backend: 'json' })); await tick();
+      fibers.push(ctx.plugin(require('@deepseek-ai/dsh-session-data').SessionDataService)); await tick();
+      fibers.push(ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-system-prompt').SystemPrompt)); await tick();
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-commands').CommandRuntime));
       fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tools').default)); await tick();
-      fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-executor-native'))); await tick();
+      fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-registry-native'))); await tick();
       fibers.push(await ctx.plugin(plugin));
     } catch (error) {
       for (const fiber of fibers.reverse()) await fiber.dispose().catch(() => {});
       throw error;
     }
-    const toolNames = async agent => {
-      const set = await ctx.tools.resolve({ agent, signal });
-      try { return [...set.view(agent).keys()].sort(); } finally { set.dispose?.(); }
-    };
+    const toolNames = async agent => ctx.tools.getAll(agent).map(definition => definition.name).sort();
     const invoke = async (agent, name, args = {}) => {
-      const set = await ctx.tools.resolve({ agent, signal });
-      try {
-        const batch = await ctx.tools.execute({ agent, signal, toolSet: set, calls: [{ type: 'tool-call', id: 'test', name, arguments: JSON.stringify(args) }] });
-        return batch.results[0].result;
-      } finally { set.dispose?.(); }
+      const batch = await ctx.tools.execute({ agent, signal, calls: [{ type: 'tool-call', id: 'test', name, arguments: JSON.stringify(args) }] });
+      return batch.results[0].result;
     };
     const command = async (agent, line) => {
       const settled = await ctx.commands.execute(agent, line, [], signal);

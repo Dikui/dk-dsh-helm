@@ -73,7 +73,7 @@ test('installed DSH runtime: command → worker → failing boundary check → b
   const fibers = [ctx.plugin(require('@deepseek-ai/dsh-commands').CommandRuntime),ctx.plugin(require('@deepseek-ai/dsh-tools').default)];
   const scopes = [];
   try {
-    await tick(); fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-executor-native'))); await tick();
+    await tick(); fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-registry-native'))); await tick();
     function addTool(name, outputSchema, run) {
       ctx.tools.register({name, description:`Test ${name}`,parameters:{type:'object',additionalProperties:true},
         output:{schema:outputSchema,render:(_args,v)=>[{type:'text',text:typeof v==='string'? v : JSON.stringify(v)}]},execute:run});
@@ -99,7 +99,7 @@ test('installed DSH runtime: command → worker → failing boundary check → b
       return next();
     });
     fibers.push(ctx.plugin(plugin)); await tick();
-    assert.deepEqual(ctx.tools.schemas(roles.reviewer).map(x=>x.name),['boost_reveal']);
+    assert.deepEqual(ctx.tools.getAll(roles.reviewer).map(x=>x.name).sort(),['boost_reveal']);
     const help = await ctx.commands.execute(parent,'/boost help',[],signal);
     assert.equal(help.result.kind,'success'); assert.match(help.result.text,/Example:/); logs.length=0;
     const line=`/boost Fix clamp\n@file fixtures/boundary.mjs\n@check ${command}`;

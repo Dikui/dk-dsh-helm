@@ -81,6 +81,8 @@ test('native scopes isolate Pstack prompts and preserve local project and user s
   const ctx = new Context()
   ctx.baseUrl = runtime
   try {
+    await ctx.plugin(require('@deepseek-ai/dsh-session-data').SessionDataService)
+    await ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry)
     await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
     await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
     const key = {}, preset = createScope(ctx, key)
@@ -123,10 +125,15 @@ for (const modelInvocable of [true, false]) {
     ctx.baseUrl = runtime
     // No model or live session: the native tool needs only its caller's cwd for this lookup.
     ctx.provide('agents', {})
-    ctx.provide('workingDirectory', { ensure: () => cwd })
+    // dsh-tool-skill's lookupFor() resolves the session directory via host(agent.session);
+    // this fixture has no session, so the tool must see an unresolvable directory.
+    ctx.provide('workingDirectory', { ensure: () => cwd, host: () => undefined })
+    await ctx.plugin(require('@deepseek-ai/dsh-session-data').SessionDataService)
+    await ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry)
     await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
     await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
     await ctx.plugin(require('@deepseek-ai/dsh-tools').default)
+    await ctx.plugin(require('@deepseek-ai/dsh-tool-registry-native'))
     await ctx.plugin(require('@deepseek-ai/dsh-tool-skill'))
     const filesystem = require('@deepseek-ai/dsh-skill-filesystem')
     const defaults = { dshHome: join(cwd, 'home'), agentsHome: join(cwd, 'agents'), bundledSkillDir: join(cwd, 'bundled'), watch: false }

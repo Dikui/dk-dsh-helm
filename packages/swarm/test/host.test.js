@@ -91,6 +91,14 @@ function makeRuntime(options = {}) {
       ensure: async () => options.cwd ?? '/workspace/shared',
     },
     tools: {
+      effect(fn) {
+        const dispose = fn();
+        return typeof dispose === 'function' ? dispose : () => {};
+      },
+      include(registry) {
+        tools.registry = registry;
+        return () => {};
+      },
       register(definition, opts) {
         tools.push({ definition, opts });
         return () => {};
@@ -171,12 +179,16 @@ const claim = (rt, message, agent = rt.root, turn = 1) =>
 const propose = (rt, messages, { agent = rt.root, turn = 1, decision = { kind: 'enter', messages }, signal } = {}) =>
   rt.host.preStep({ agent, messages, turn, signal }, async () => decision);
 
+const registeredNames = rt => (rt.tools.registry?.getAll() ?? []).map(definition => definition.name).sort();
+const definitionOf = (rt, name) => rt.tools.registry?.getAll().find(definition => definition.name === name);
+const offered = (rt, name, agent = rt.root) => (rt.tools.registry?.getAll(agent) ?? []).some(definition => definition.name === name);
+
 function swarmTool(rt) {
   registerSwarmTools(rt.host);
-  const { definition, opts } = rt.tools.find(e => e.definition.name === 'swarm');
+  const definition = definitionOf(rt, 'swarm');
   return {
     parameters: definition.parameters,
-    offered: (agent = rt.root) => opts.when({ agent }),
+    offered: (agent = rt.root) => offered(rt, 'swarm', agent),
     execute: (args, context = {}) => definition.execute(args, { agent: rt.root, ...context }),
   };
 }
@@ -853,16 +865,16 @@ test('a tool resolved before finish cannot dispatch after finish; manual command
   const rt = await commandHarness(t);
   await enterStep(rt, [await legacyKickoff(rt, 'exercise late tools')]);
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find(e => e.definition.name === 'swarm');
-  assert.equal(tool.opts.when({agent:rt.root}), true);
+  const tool = definitionOf(rt, 'swarm');
+  assert.equal(offered(rt, 'swarm'), true);
   const activate = rt.host.activateRoot.bind(rt.host);
   rt.host.activateRoot = async () => { await rt.host.finish('root'); };
-  const added = await tool.definition.execute({action:'add', name:'late', prompt:'too late'}, {agent:rt.root});
+  const added = await tool.execute({action:'add', name:'late', prompt:'too late'}, {agent:rt.root});
   assert.equal(added.ok, false);
   assert.equal(rt.spawns.length, 0);
   rt.host.activateRoot = activate;
   assert.equal((await rt.run('add manual explicit management')).kind, 'success');
-  assert.equal(tool.opts.when({agent:rt.root}), false, 'manual add is not task opt-in');
+  assert.equal(offered(rt, 'swarm'), false, 'manual add is not task opt-in');
 });
 
 test('request-error stops retrying after the quota pause threshold', async (t) => {
@@ -907,12 +919,12 @@ test('lead can verify a numbered member submission without treating a done post 
   const command = (agent, rawInput) => rt.commands[0].handler({agent, rawInput});
   const assign = await command(rt.root, 'assign spec alice "report file" "includes error cases"');
   assert.equal(assign.kind, 'success', assign.text);
-  const deliver = rt.tools.find(x => x.definition.name === 'swarm_delivery');
+  const deliver = definitionOf(rt, 'swarm_delivery');
   const agent = rt.agents.get(alice.sessionId);
-  assert.equal(deliver.opts.when({agent}), true);
-  const tasks = await deliver.definition.execute({action:'list'}, {agent});
+  assert.equal(offered(rt, 'swarm_delivery', agent), true);
+  const tasks = await deliver.execute({action:'list'}, {agent});
   assert.equal(tasks.items[0].taskId, 'spec');
-  const submitted = await deliver.definition.execute({action:'submit', taskId:'spec', artifactVersion:'v1', artifactPath:'docs/report.md'}, {agent});
+  const submitted = await deliver.execute({action:'submit', taskId:'spec', artifactVersion:'v1', artifactPath:'docs/report.md'}, {agent});
   assert.equal(submitted.delivery.status, 'submitted');
   const no = await command(agent, 'review spec 1 accepted passed forged');
   assert.equal(no.kind, 'error');
@@ -1008,7 +1020,7 @@ test('only the lead may configure clocks or explicitly confirm a paid probe', as
   rt.root.session.requestHeader = () => ({config:{provider:'p',model:'m'}});
   rt.ctx.llm = {prepareCall:async config => {dispatched++;return {config,stream:async function*(){yield {type:'finish',reason:{kind:'stop'}};}}}};
   registerSwarmTools(rt.host);
-  const coordinatorTool = rt.tools.find(t => t.definition.name === 'swarm').definition;
+  const coordinatorTool = definitionOf(rt, 'swarm');
   assert.equal((await coordinatorTool.execute({action:'probe',confirmPaid:true},{agent:rt.root})).ok,false);
   assert.equal((await run(rt.root,'add bob check documentation')).kind,'success');
   assert.equal((await run(rt.root,'probe p/m')).kind,'error');
@@ -1025,24 +1037,23 @@ test('registers gated tools and shows social tools only after a worker joins', a
   registerSwarmTools(rt.host);
 
   assert.deepEqual(
-    rt.tools.map((entry) => entry.definition.name).sort(),
+    registeredNames(rt),
     ['post_message', 'read_board', 'swarm', 'swarm_delivery', 'swarm_wait'],
   );
-  const byName = Object.fromEntries(rt.tools.map((entry) => [entry.definition.name, entry]));
-  assert.equal(byName.swarm.opts.when({ agent: rt.root }), false);
-  assert.equal(byName.post_message.opts.when({ agent: rt.root }), false);
+  assert.equal(offered(rt, 'swarm'), false);
+  assert.equal(offered(rt, 'post_message'), false);
 
   await addAlice(rt);
-  assert.equal(byName.post_message.opts.when({ agent: rt.root }), true);
+  assert.equal(offered(rt, 'post_message'), true);
 
-  const status = await byName.swarm.definition.execute(
+  const status = await definitionOf(rt, 'swarm').execute(
     { action: 'status' },
     { agent: rt.root, signal: new AbortController().signal },
   );
   assert.equal(status.ok, true);
   assert.match(status.summary, /Members: 2/);
 
-  const planned = await byName.swarm.definition.execute(
+  const planned = await definitionOf(rt, 'swarm').execute(
     {
       action: 'plan',
       plan: {
@@ -1058,14 +1069,14 @@ test('registers gated tools and shows social tools only after a worker joins', a
   const withPlan = rt.host.view('root');
   assert.equal(withPlan.plan.tasks[0].owner, 'alice');
 
-  const created = await byName.swarm.definition.execute(
+  const created = await definitionOf(rt, 'swarm').execute(
     { action: 'channel-create', channel: 'ops', topic: 'operations' },
     { agent: rt.root, signal: new AbortController().signal },
   );
   assert.equal(created.ok, true);
   assert.equal(created.channel.name, 'ops');
 
-  const posted = await byName.post_message.definition.execute(
+  const posted = await definitionOf(rt, 'post_message').execute(
     { text: 'tool post' },
     { agent: rt.root, signal: new AbortController().signal },
   );
@@ -1075,13 +1086,13 @@ test('registers gated tools and shows social tools only after a worker joins', a
   const alice = Object.values(board.members).find((member) => member.name === 'alice');
   rt.agents.set(alice.sessionId, fakeAgent(alice.sessionId));
   const readExec = { name: 'read_board', agent: rt.agents.get(alice.sessionId), token: Symbol('read') };
-  const read = await byName.read_board.definition.execute({}, readExec);
-  rt.host.observeToolResult(readExec, { isError: false, content: byName.read_board.definition.output.render({}, read) });
+  const read = await definitionOf(rt, 'read_board').execute({}, readExec);
+  rt.host.observeToolResult(readExec, { isError: false, content: definitionOf(rt, 'read_board').output.render({}, read) });
   assert.equal(read.ok, true);
   assert.ok(Array.isArray(read.messages));
 
   let concluded = 0;
-  const waited = await byName.swarm_wait.definition.execute(
+  const waited = await definitionOf(rt, 'swarm_wait').execute(
     {},
     {
       agent: rt.agents.get(alice.sessionId),
@@ -1101,7 +1112,7 @@ test('read_board paginates by the rendered JSON and returns an oversized escaped
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find((entry) => entry.definition.name === 'read_board').definition;
+  const tool = definitionOf(rt, 'read_board');
   const agent = rt.agents.get(alice.sessionId);
   const read = async () => {
     const exec = { agent, name: 'read_board', token: Symbol('page') };
@@ -1145,7 +1156,7 @@ test('read_board commits only the confirmed page and repeats it after a blocked 
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find((entry) => entry.definition.name === 'read_board').definition;
+  const tool = definitionOf(rt, 'read_board');
   const agent = rt.agents.get(alice.sessionId);
   const emit = (exec, result) =>
     rt.events.find((event) => event.name === 'tools/result').handler(exec, result);
@@ -1227,7 +1238,7 @@ test('the read receipt confirms the original page without rendering a second exp
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find((entry) => entry.definition.name === 'read_board').definition;
+  const tool = definitionOf(rt, 'read_board');
   const agent = rt.agents.get(alice.sessionId);
   // Two posts just below the normal page budget. A larger receipt envelope
   // used to re-paginate the page and acknowledge only the first post.
@@ -1246,7 +1257,7 @@ test('read_board leaves the cursor untouched when committing the delivered page 
   t.after(() => rt.host.close());
   const alice = await addAlice(rt);
   registerSwarmTools(rt.host);
-  const tool = rt.tools.find((entry) => entry.definition.name === 'read_board').definition;
+  const tool = definitionOf(rt, 'read_board');
   const agent = rt.agents.get(alice.sessionId);
   const emit = (exec, result) =>
     rt.events.find((event) => event.name === 'tools/result').handler(exec, result);

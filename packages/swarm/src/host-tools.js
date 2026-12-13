@@ -96,8 +96,9 @@ export function formatStatus(view) {
 }
 
 export function registerSwarmTools(host) {
+  const definitions = [];
   const register = (definition, when) => {
-    host.ctx.tools.register(definition, { when });
+    definitions.push({ definition, when });
   };
 
   // Tool sets may be resolved before finish. Recheck synchronously after activation.
@@ -417,4 +418,45 @@ export function registerSwarmTools(host) {
     },
     (context) => host.canUseSocialTool(context.agent),
   );
+
+  installSwarmToolRegistry(host.ctx, definitions);
+}
+
+/**
+ * Publish Swarm tools through a scope-aware registry.
+ * 0.3 removed per-step `when` conditions; a ToolRegistry's `get()` and
+ * `getAll()` receive the viewing Agent, so each tool stays visible only while
+ * its predicate admits that Agent, evaluated at step time as before.
+ * @param {object} ctx - plugin context owning the inclusion.
+ * @param {Array<{definition: object, when: (context: {agent: object}) => boolean}>} definitions - tools and predicates.
+ */
+function installSwarmToolRegistry(ctx, definitions) {
+  const admits = (entry, agent) => {
+    try { return entry.when({ agent }) === true; } catch { return false; }
+  };
+  const registry = {
+    register() { return () => {}; },
+    include() { return () => {}; },
+    get(name, agent) {
+      const entry = definitions.find(candidate => candidate.definition.name === name);
+      if (entry === undefined) return undefined;
+      return agent === undefined || admits(entry, agent) ? entry.definition : undefined;
+    },
+    getAll(agent) {
+      return definitions
+        .filter(entry => agent === undefined || admits(entry, agent))
+        .map(entry => entry.definition);
+    },
+  };
+  const include = () => {
+    const off = ctx.tools.include(registry);
+    return () => {
+      if (typeof off === 'function') off();
+      else off?.dispose?.();
+    };
+  };
+  // Real Cordis contexts scope the inclusion to the plugin fiber; lightweight
+  // harness contexts only expose the tool registry, so include directly.
+  if (typeof ctx.effect === 'function') ctx.effect(include, 'swarm tools');
+  else include();
 }

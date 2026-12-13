@@ -67,7 +67,7 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
   };
   try {
     await tick();
-    fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-executor-native'))); await tick();
+    fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-registry-native'))); await tick();
     function addTool(name, outputSchema, run) {
       ctx.tools.register({ name, description: `Test ${name}`, parameters: { type: 'object', additionalProperties: true },
         output: { schema: outputSchema, render: (_args, v) => [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] }, execute: run });

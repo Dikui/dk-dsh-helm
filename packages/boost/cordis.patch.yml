@@ -18,7 +18,7 @@
         order: 20
         plugins:
           - id: dk-boost-worker-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
 
           - id: dk-boost-worker-persona
             name: '@deepseek-ai/dsh-persona'
@@ -65,7 +65,7 @@
         order: 21
         plugins:
           - id: dk-boost-reviewer-executor
-            name: '@deepseek-ai/dsh-tool-executor-native'
+            name: '@deepseek-ai/dsh-tool-registry-native'
 
           - id: dk-boost-reviewer-persona
             name: '@deepseek-ai/dsh-persona'

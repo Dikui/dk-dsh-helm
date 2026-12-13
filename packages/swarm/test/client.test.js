@@ -35,7 +35,7 @@ function harness(t,{hidden=false, ignoresAbort=false, catalog=null}={}) {
     on(name,fn){events.set(name,fn);return ()=>events.delete(name);},
     uiConversation:{binding:id=>({activate:view=>navigation.push(['activate',id,view])})},
     sidebarRightTabs:{register(def){defs.push(def);return ()=>defs.pop();}},
-    remote:{session:{modelCatalog:async()=>catalog??{ok:false,error:{message:'no catalog'}}}},
+    remote:{models:{catalog:async()=>catalog??{ok:false,error:{message:'no catalog'}}}},
     slots:{entriesOfSlot:name=>name==='conversation.session.header'?[{store:headerStore}]:[],
       inject(_,fn){disposers.push(fn());},register(spec,Body){slots.push([spec,Body]);return ()=>slots.pop();}}});
   t.after(()=>{ui.close();disposers.reverse().forEach(fn=>fn?.());assert.equal(defs.length,0);assert.equal(slots.length,0);});

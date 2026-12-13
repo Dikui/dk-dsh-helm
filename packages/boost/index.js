@@ -43,7 +43,7 @@ export function apply(ctx) {
       key = target.targetKey; busy.add(key);
       const child = (role, prompt, arm) => track(runChild(ctx, { role, parent: agent, cwd, prompt, signal, arm }));
       // Fail early on an unavailable parent evidence tool, before editing files.
-      for (const tool of ['bash', 'read']) if (!ctx.tools.executable(tool, agent)) throw new Error(`Parent preset must allow the native ${tool} tool.`);
+      for (const tool of ['bash', 'read']) if (!parentToolAvailable(ctx, tool, agent)) throw new Error(`Parent preset must allow the native ${tool} tool.`);
       const res = await runBoost({ task: spec.task, signal,
         runWorker: prompt => child('worker', `${prompt}\nWork in the shared workspace. Use your allowed local tools to carry out the requested task. The review will sample: ${JSON.stringify(spec.files)}. The human's acceptance check is: ${JSON.stringify(spec.command)}.`),
         getEvidence: () => track(collectEvidence(ctx, agent, { ...spec, cwd }, signal).then(result => { evidence = result; return JSON.stringify(result); })),
@@ -70,5 +70,21 @@ export function apply(ctx) {
       await Promise.allSettled([...phases]);
       if (key !== undefined) busy.delete(key);
     }
+  }
+}
+
+/**
+ * Whether the owning Agent currently sees a tool.
+ * 0.3 replaced `ctx.tools.executable(name, agent)` with a registry lookup.
+ * @param {object} ctx - command context.
+ * @param {string} name - tool name.
+ * @param {object} agent - Agent whose selected tool root applies.
+ * @returns {boolean} true when the Agent's tool root offers the tool.
+ */
+function parentToolAvailable(ctx, name, agent) {
+  try {
+    return ctx.tools.get(name, agent) !== undefined;
+  } catch {
+    return false;
   }
 }

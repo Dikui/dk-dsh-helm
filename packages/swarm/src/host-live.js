@@ -26,8 +26,15 @@ function validStatusRequest(payload) {
   return hasSessionId(payload) && Object.keys(payload).length === 1;
 }
 
+function header(request, name) {
+  // The HTTP bridge hands routes a plain lower-cased header record; in-process
+  // dispatch may hand a Headers instance instead. Accept both carriers.
+  const headers = request.headers;
+  return typeof headers?.get === 'function' ? headers.get(name) : headers?.[name];
+}
+
 async function readPayload(request) {
-  const payload = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json'
+  const payload = header(request, 'content-type')?.split(';')[0].trim().toLowerCase() === 'application/json'
     ? await request.json().catch(() => null) : null;
   request.signal.throwIfAborted();
   return payload;
@@ -39,7 +46,7 @@ const failure = (status, code, message) => response({ ok: false, error: { code, 
 /** Connection's exact /api routes require an authenticated owner, including on
  * in-process dispatch. Optional so the no-Web Host still has its tools/commands. */
 export function registerSwarmLive(host) {
-  host.ctx.inject(['connection', 'webServer'], (ctx) => {
+  host.ctx.inject(['connection', 'webServer', 'connection.authentication'], (ctx) => {
     const read = createLiveReader({ visiblePosts: host.state.api.visiblePosts });
     const registerRead = (path, validate, project) => ctx.connection.fetch.register({
       path, methods: ['POST'], requestBody: 'buffered',
@@ -85,7 +92,7 @@ export function registerSwarmLive(host) {
  * The list is profile-level, so no session id is accepted or inferred.
  */
 export function registerSwarmModelOptions(host, modelOptions) {
-  host.ctx.inject(['connection', 'webServer'], (ctx) => {
+  host.ctx.inject(['connection', 'webServer', 'connection.authentication'], (ctx) => {
     ctx.connection.fetch.register({
       path: '/api/dk-swarm/model-options', methods: ['GET', 'POST'], requestBody: 'buffered',
       async fetch(request) {

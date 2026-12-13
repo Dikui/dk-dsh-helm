@@ -32,7 +32,7 @@
 
 ## 本地验证
 
-在仓库根目录执行 `node --test packages/pstack/test/*.test.js` 会检查流程覆盖、打包内容和模式提示。宿主集成用例默认跳过；要验证预设组合、作用域和打包技能的真实加载，需要 DSH `0.2.2-rc.5` 的运行时。在 DSH Desktop 的 macOS shell 中可运行：
+在仓库根目录执行 `node --test packages/pstack/test/*.test.js` 会检查流程覆盖、打包内容和模式提示。宿主集成用例默认跳过；要验证预设组合、作用域和打包技能的真实加载，需要 DSH `0.3.0-rc.1` 的运行时。在 DSH Desktop 的 macOS shell 中可运行：
 
 ```sh
 DSH_TEST_RUNTIME="${DSH_INSTALL_DIR:?}/package.json" ELECTRON_RUN_AS_NODE=1 \
