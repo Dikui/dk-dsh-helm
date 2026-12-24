@@ -101,9 +101,9 @@ test('a reopened board shows this run’s task before any plan; finishing restor
 
 // Small/spec: on-demand Swarm uses the same chat before the first run and after finish.
 for (const [locale, direct, onRequest, continueChat] of [
-  ['en', /answers directly/i, /ask for Swarm/i, /keep chatting here.*when needed or requested/i],
-  ['zh', /直接回答普通问题/, /要求使用 Swarm/, /这里继续聊天.*才会再开一轮/],
-]) test(`the ${locale} Helm overview explains on-demand collaboration when no run is active`,async t=>{
+  ['en', /answers directly/i, /\/swarm <task>/i, /keep chatting here.*\/swarm <task>/i],
+  ['zh', /直接回答普通问题/, /\/swarm <任务>/, /这里继续聊天.*\/swarm <任务>.*才会再开一轮/],
+]) test(`the ${locale} Helm overview explains explicit /swarm collaboration when no run is active`,async t=>{
   const h=harness(t);h.mount('root-A',locale);
   await h.reply({kind:'empty'});
   assert.match(h.text(),direct);assert.match(h.text(),onRequest);

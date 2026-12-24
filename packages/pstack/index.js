@@ -1,19 +1,41 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-export const name = 'pstack-mode'
-export const inject = ['systemPrompt', 'skills']
+export const name = 'pstack'
+export const inject = ['skills']
 
-function registerEntry(ctx) {
+export const PSTACK_SKILL_NAMES = Object.freeze(new Set([
+  'architect', 'arena', 'automate-me', 'benchmark-checklist', 'blast-radius', 'bro', 'correct',
+  'create-formal-verification-skill', 'create-verification-skill', 'figure-it-out', 'how',
+  'in-your-own-words', 'interrogate', 'ketchup', 'ketchup-video',
+  'maintain-formal-verification-skill', 'maintain-verification-skill', 'make-bot-ui',
+  'no-comments', 'no-prose', 'poteto-help', 'poteto-mode',
+  'principle-attack-the-premise', 'principle-boundary-discipline', 'principle-build-the-lever',
+  'principle-encode-lessons-in-structure', 'principle-exhaust-the-design-space',
+  'principle-experience-first', 'principle-explain-the-number', 'principle-fix-root-causes',
+  'principle-foundational-thinking', 'principle-guard-the-context-window',
+  'principle-laziness-protocol', 'principle-make-operations-idempotent',
+  'principle-migrate-callers-then-delete-legacy-apis', 'principle-minimize-reader-load',
+  'principle-model-the-domain', 'principle-never-block-on-the-human',
+  'principle-outcome-oriented-execution', 'principle-prove-it-works',
+  'principle-redesign-from-first-principles',
+  'principle-separate-before-serializing-shared-state', 'principle-sequence-verifiable-units',
+  'principle-subtract-before-you-add', 'principle-test-behavior-not-implementation',
+  'principle-type-system-discipline',
+  'pstack', 'pstack-swarm', 'recall', 'reflect', 'reframe', 'setup-pstack', 'sharpen',
+  'show-me-your-work', 'statechart', 'tdd', 'teach', 'technical-writing',
+  'typescript-best-practices', 'unslop', 'why',
+]))
+
+export function apply(ctx) {
   ctx.skills.registerProvider(control => {
     const { FileSystemSkillProvider } = createRequire(ctx.baseUrl)('@deepseek-ai/dsh-skill-filesystem')
     const files = new FileSystemSkillProvider(ctx, control, {
       providerName: 'pstack-bundled', includeDefaultRoots: false, watch: false,
       bundledSkillDir: fileURLToPath(new URL('./skills/', import.meta.url)),
     })
-    // DSH ranks candidates within a preset before checking invocation policy. Reserve
-    // only this mode's entry (rank 0 precedes project-dsh's 100); keep native IO and metadata.
-    const entry = candidates => candidates.filter(c => c.name === name).map(c => ({ ...c, rank: 0 }))
+    // Reserve the bundled Pstack entries within the same skill layer (rank 0 precedes project-dsh's 100).
+    const entry = candidates => candidates.filter(c => PSTACK_SKILL_NAMES.has(c.name)).map(c => ({ ...c, rank: 0 }))
     return {
       name: files.name,
       async list(options) {
@@ -22,24 +44,5 @@ function registerEntry(ctx) {
       },
       get: (candidate, options) => files.get(candidate, options),
     }
-  })
-}
-
-const rootPolicy = `You are in Pstack mode. Choose the smallest useful path for the user’s request. Answer simple questions directly.
-For work that needs a process (for example, tracing a decision, diagnosing a bug, comparing approaches, implementing or reviewing a change), call the native skill("pstack-mode") before acting unless its instructions are already in context. Use only the guidance the task needs. Do not wait for a slash command or ask the user to choose a workflow.`
-
-const delegatePolicy = 'Carry out only your delegated assignment and return the result and evidence to the parent. Do not restart the Pstack router or treat the parent’s overall request as yours, even when you inherit its history.'
-
-export function apply(ctx) {
-  registerEntry(ctx)
-  // A preset revision is shared by its agents. Decide at assembly, not at mount.
-  ctx.systemPrompt.section({
-    name: 'pstack-mode', order: 600,
-    text({ agent }) {
-      if (!agent) return ''
-      const header = agent.session.header
-      return header.origin === 'subagent' || header.delegationDepth > 0 || agent.options.subagentDepth > 0
-        ? delegatePolicy : rootPolicy
-    },
   })
 }

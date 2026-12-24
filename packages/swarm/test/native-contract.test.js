@@ -91,14 +91,14 @@ async function nativeHarness() {
   return { host, state, root, subagents: ctx.subagents, tools, run: rawInput => command.handler({ agent: root, rawInput }) };
 }
 
-test('status points the owner to the native Mode menu after a failed kickoff', async () => {
+test('status points the owner to /swarm <task> after a failed kickoff', async () => {
   const { state, root, run } = await nativeHarness();
   await state.startTask(root, 'Check inventory', 'kickoff-1');
   const ended = await state.act(root.id, root.id, {type:'endTask', status:'failed', messageId:'kickoff-1'});
   assert.equal(ended.result.ok, true);
   const status = await run('status');
   assert.equal(status.kind, 'success');
-  assert.match(status.text, /failed.*Swarm mode/i);
+  assert.match(status.text, /failed.*\/swarm <task>/i);
   assert.doesNotMatch(status.text, /Running task:/);
 });
 
@@ -106,7 +106,7 @@ test('documented management verbs and aliases never launch a coordinator turn', 
   let command;
   const launches = [];
   registerSwarmCommands({ctx:{commands:{register: def => { command = def; }}},
-    state:{resolve: () => null, board: () => null}, startTask: (_agent, task) => launches.push(task)});
+    state:{resolve: () => null, board: () => null}, launchTask: (_agent, task) => launches.push(task)});
   const run = rawInput => command.handler({agent:{id:'root'}, rawInput});
   const {text} = await run('help');
   const verbs = [...text.matchAll(/^\/swarm ([a-z]+(?:\|[a-z]+)*)\b/gm)].flatMap(m => m[1].split('|'));
@@ -114,31 +114,38 @@ test('documented management verbs and aliases never launch a coordinator turn', 
   assert.deepEqual(launches, []);
 });
 
-// Small/spec: on-demand Swarm leaves ordinary chat available without a board.
-test('management help distinguishes a regular question from a request for teammates', async () => {
+test('management help explains explicit /swarm launch without Mode switching', async () => {
   let command;
   registerSwarmCommands({ctx:{commands:{register: def => { command = def; }}}, state:{resolve: () => null}});
   const run = rawInput => command.handler({agent:{id:'lead'}, rawInput});
   const help = await run('help');
-  assert.match(help.text, /answers ordinary questions directly/i);
-  assert.match(help.text, /explicit request to use Swarm/i);
+  assert.match(help.text, /Ordinary chat stays untouched/i);
+  assert.match(help.text, /\/swarm <task>/i);
   const status = await run('status');
   assert.equal(status.kind, 'error');
-  assert.match(status.text, /ask the lead to use Swarm/i);
+  assert.match(status.text, /\/swarm <task>/i);
 });
 
-// Small/spec: in on-demand Swarm, a team request belongs in chat, not in a slash command.
-test('legacy slash task input points to a regular chat request instead of launching a run', async () => {
+test('explicit /swarm [--] <task> launches a coordinator turn while unknown dash flags fail closed', async () => {
   let command;
-  registerSwarmCommands({ ctx: { commands: { register: def => { command = def; } } },
-    startTask: () => assert.fail('slash input must not launch') });
-  for (const rawInput of ['write the report', '-- finish the documentation', 'run task']) {
+  const launches = [];
+  registerSwarmCommands({
+    ctx: { commands: { register: def => { command = def; } } },
+    state: { resolve: () => null },
+    launchTask: async (_agent, task) => { launches.push(task); },
+  });
+  for (const [rawInput, expected] of [
+    ['write the report', 'write the report'],
+    ['-- status check and finish docs', 'status check and finish docs'],
+    ['-- --literal-flag task', '--literal-flag task'],
+  ]) {
     const result = await command.handler({ agent: { id: 'lead' }, rawInput });
-    assert.equal(result.kind, 'error');
-    assert.match(result.text, /regular chat message/i);
-    assert.match(result.text, /ask the lead to use Swarm/i);
-    assert.match(result.text, /Swarm mode in the Mode menu/);
+    assert.equal(result.kind, 'success', result.text);
+    assert.equal(launches.at(-1), expected);
   }
+  const badFlag = await command.handler({ agent: { id: 'lead' }, rawInput: '--unknown-flag task' });
+  assert.equal(badFlag.kind, 'error');
+  assert.equal(launches.length, 3);
 });
 
 test('native add freezes the criterion into the actual first prompt and notifies the registered owner only after commit', async () => {

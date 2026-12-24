@@ -23,7 +23,11 @@ test('new-run directives are standalone keywords and unsafe spellings fail', () 
 
   assert.equal(parseTeamworkInput('--mode general task\n@checklater echo no').kind, 'error')
   assert.equal(parseTeamworkInput('--mode general task\n@checkx echo no').kind, 'error')
-  assert.equal(parseTeamworkInput('task without mode\n@check true').kind, 'error')
+  const defaulted = parseTeamworkInput('task without mode [skip-interview]\n@check true')
+  assert.equal(defaulted.kind, 'new')
+  assert.equal(defaulted.mode, 'general')
+  assert.equal(defaulted.skip, true)
+  assert.equal(defaulted.task, 'task without mode')
   assert.equal(parseTeamworkInput('--mode general task').kind, 'error')
   assert.equal(parseTeamworkInput('--mode fast task\n@check true').kind, 'error')
   assert.match(USAGE, /confirm <runId> <token>/u)
@@ -61,6 +65,15 @@ test('reviewer verdict is fail-closed: veto dominates and evidence-free FIXED is
   assert.equal(malformedIssue.issues.length, 0)
 
   assert.equal(parseRoleVerdict('no verdict here').verdict, 'fail')
+
+  const mdVerdict = parseRoleVerdict('- **VERDICT**|pass|clean check\n- **ISSUE**|low|minor style|src/a.js:2\n`FIXED|ISS-1|src/a.js:10 verified`')
+  assert.equal(mdVerdict.verdict, 'pass')
+  assert.equal(mdVerdict.issues.length, 1)
+  assert.equal(mdVerdict.fixed.length, 1)
+
+  const mdAudit = parseAuditReport('- **VERDICT**|pass|verified\n- **PHASE A**|pass|ok\n`PHASE B|pass|ok`\n1. **PHASE C** | **pass** | ok')
+  assert.equal(mdAudit.verdict, 'pass')
+  assert.deepEqual(mdAudit.phases, { a: 'pass', b: 'pass', c: 'pass' })
 })
 
 test('auditor pass requires all three phases and a veto cannot be overwritten', () => {

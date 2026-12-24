@@ -5,7 +5,7 @@ export { diagnoseStall } from './board-clock.js';
 // receipt on confirmed delivery. With no store adapter, retain legacy in-memory
 // deduplication; never use that cache in place of a failed persistent write.
 export function startStallMonitor({
-  list, notify, ack, now = Date.now, onError = () => {}, setTimer = setInterval, clearTimer = clearInterval,
+  list, notify, ack, now = Date.now, onError = () => {}, setTimer = setInterval, clearTimer = clearInterval, intervalMs = 30000,
 }) {
   let active = true, processing = false;
   const sent = new Map();
@@ -38,7 +38,7 @@ export function startStallMonitor({
       for (const id of sent.keys()) if (!seen.has(id)) sent.delete(id);
     } catch (error) { onError(error); }
     finally { processing = false; }
-  }, 180000);
+  }, intervalMs);
   timer.unref?.();
   return () => {
     if (!active) return;

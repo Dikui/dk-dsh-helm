@@ -15,33 +15,17 @@ import { formatFrozenSpec } from './frozen-spec.js'
 const VERDICTS = new Set(['pass', 'fail', 'veto'])
 const SEVERITIES = new Set(['low', 'medium', 'high', 'critical', 'blocker', 'integrity'])
 
-// Reports are parsed in full, never from a prefix: a veto in the tail of a long
-// report must not be lost.  A report larger than this is rejected fail-closed
-// rather than silently truncated.
 const REPORT_SCAN_LIMIT = 512 * 1024
 const REPORT_WARNING_LIMIT = 50
 const REPORT_LINE_LIMIT = 300
 const REPORT_REASON_LIMIT = 2000
 const REPORT_ITEM_TEXT_LIMIT = 500
 
-/**
- * @param {unknown} value
- * @param {number} max
- * @returns {string}
- */
 function clipText(value, max) {
   const text = String(value ?? '')
   return text.length <= max ? text : `${text.slice(0, max)}…[clipped ${text.length - max} characters]`
 }
 
-/**
- * Bounded display text that keeps both ends. A reason's distinguishing detail
- * is often at the end, so head-only truncation makes different causes look the
- * same to the human reading the retry brief.
- * @param {string} value
- * @param {number} max
- * @returns {string}
- */
 function clipMiddle(value, max) {
   const text = String(value ?? '')
   if (text.length <= max) return text
@@ -50,22 +34,11 @@ function clipMiddle(value, max) {
   return `${text.slice(0, head)}…[omitted ${text.length - head - tail} characters]…${text.slice(-tail)}`
 }
 
-/**
- * Stable, bounded identity for a full verdict reason. Display clipping must not
- * be used for repeated-failure detection: two distinct reasons can share the
- * same displayed prefix.
- * @param {string} value
- * @returns {string|null}
- */
 function digestReason(value) {
   const text = String(value ?? '')
   return text ? createHash('sha256').update(text).digest('hex') : null
 }
 
-/**
- * @param {string[]} warnings
- * @param {string} message
- */
 function warn(warnings, message) {
   if (warnings.length >= REPORT_WARNING_LIMIT) {
     if (warnings.length === REPORT_WARNING_LIMIT) {
@@ -76,47 +49,45 @@ function warn(warnings, message) {
   warnings.push(clipText(message, REPORT_LINE_LIMIT))
 }
 
-/**
- * @param {string} text
- * @param {number} max
- * @returns {string}
- */
 export function bounded(text, max = 8000) {
   const value = typeof text === 'string' ? text : String(text ?? '')
   if (value.length <= max) return value
   return `${value.slice(0, max)}\n…[truncated ${value.length - max} characters]`
 }
 
-/**
- * @param {string} text
- * @param {number} max
- * @returns {string}
- */
 export function tail(text, max = 3000) {
   const value = typeof text === 'string' ? text : String(text ?? '')
   if (value.length <= max) return value
   return `…[truncated ${value.length - max} leading characters]\n${value.slice(-max)}`
 }
 
-/**
- * @param {unknown} value
- * @returns {string | undefined}
- */
 function asText(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
 /**
+ * Strip outer Markdown list markers, single-line backticks, and bold/italic
+ * emphasis around protocol headers (`- **VERDICT**|pass|...`, `` `PHASE A|pass` ``)
+ * while preserving strict fail-closed validation on values and evidence.
+ * @param {string} rawLine
+ * @returns {string}
+ */
+export function normalizeProtocolLine(rawLine) {
+  let line = String(rawLine ?? '').trim()
+  if (!line) return ''
+  line = line.replace(/^(?:[-*+]|\d+\.)\s+/u, '').trim()
+  if (line.startsWith('`') && line.endsWith('`') && line.length > 2 && !line.slice(1, -1).includes('`')) {
+    line = line.slice(1, -1).trim()
+  }
+  line = line.replace(
+    /^(?:\*{1,2}|_{1,2})(VERDICT|ISSUE|NEW|FIXED|STILL|PHASE\s+[ABC])(?:\*{1,2}|_{1,2})(?=\s*[|:])/iu,
+    '$1',
+  )
+  return line
+}
+
+/**
  * Parse a reviewer/challenger report.
- *
- * Accepted issue protocol (one per line):
- *   VERDICT|pass|fail|veto|reason
- *   ISSUE|blocker|summary|evidence
- *   FIXED|issueId|evidence
- *   STILL|issueId|evidence
- *
- * `VERDICT: pass`, `NEW: [major] …` and `FIXED: id` are tolerated for models
- * that prefer the older colon form, but a missing verdict is a failure.
  *
  * @param {string} text
  * @returns {{verdict: 'pass'|'fail'|'veto', reason: string, reasonDigest: string|null, issues: object[], fixed: object[], still: object[], warnings: string[]}}
@@ -144,13 +115,13 @@ export function parseRoleVerdict(text) {
   }
 
   for (const rawLine of source.split('\n')) {
-    const line = rawLine.trim()
+    const line = normalizeProtocolLine(rawLine)
     if (!line) continue
 
     const piped = line.split('|').map(part => part.trim())
     const head = piped[0].toUpperCase()
     if (head === 'VERDICT') {
-      const value = (piped[1] ?? '').toLowerCase()
+      const value = (piped[1] ?? '').replace(/^(?:\*{1,2}|`)|(?:\*{1,2}|`)$/gu, '').trim().toLowerCase()
       if (!VERDICTS.has(value)) {
         warn(warnings, `Ignored VERDICT line with unknown value: ${line}`)
         continue
@@ -160,7 +131,6 @@ export function parseRoleVerdict(text) {
     }
     if (head === 'ISSUE' || head === 'NEW') {
       if (head === 'NEW') {
-        // "NEW: [major] summary | evidence" legacy fallback.
         const match = line.match(/^NEW\s*:\s*\[(low|medium|high|critical|blocker|integrity)\]\s*(.+)$/iu)
         if (!match) {
           warn(warnings, `Ignored malformed NEW line: ${line}`)
@@ -175,7 +145,7 @@ export function parseRoleVerdict(text) {
         })
         continue
       }
-      const severity = (piped[1] ?? '').toLowerCase()
+      const severity = (piped[1] ?? '').replace(/^(?:\*{1,2}|`)|(?:\*{1,2}|`)$/gu, '').trim().toLowerCase()
       const summary = asText(piped[2])
       const evidence = asText(piped.slice(3).join(' | '))
       if (!SEVERITIES.has(severity) || !summary || !usableEvidence(evidence)) {
@@ -198,7 +168,6 @@ export function parseRoleVerdict(text) {
         continue
       }
       if (head === 'FIXED' && !usableEvidence(parsed.evidence)) {
-        // A fix without directly-checked evidence must not close anything.
         warn(warnings, `Ignored FIXED ${parsed.issueId} without usable evidence: ${line}`)
         continue
       }
@@ -207,14 +176,14 @@ export function parseRoleVerdict(text) {
       continue
     }
     if (/^VERDICT\s*:/iu.test(line)) {
-      const match = line.match(/^VERDICT\s*:\s*(pass|fail|veto)\b[|: -]*(.*)$/iu)
+      const match = line.match(/^VERDICT\s*:\s*(?:\*{1,2}|`)?(pass|fail|veto)(?:\*{1,2}|`)?\b[|: -]*(.*)$/iu)
       if (match) {
         seenVerdicts.push({ value: match[1].toLowerCase(), reason: asText(match[2]) ?? '' })
       }
       continue
     }
     if (/^(FIXED|STILL)\s*:/iu.test(line)) {
-      const headColon = line.slice(0, line.indexOf(':')).toUpperCase()
+      const headColon = line.slice(0, line.indexOf(':')).trim().toUpperCase()
       const parsed = parseIssueReference(line, headColon)
       if (!parsed) {
         warn(warnings, `Ignored malformed ${headColon} line: ${line}`)
@@ -248,23 +217,11 @@ export function parseRoleVerdict(text) {
   return { verdict, reason, reasonDigest: digestReason(deciding), issues, fixed, still, warnings }
 }
 
-/**
- * The reason attached to the verdict that actually decided the report.
- * @param {{value: string, reason: string}[]} entries
- * @param {string} verdict
- */
 function lastReason(entries, verdict) {
   const matching = entries.filter(entry => entry.value === verdict && entry.reason)
   return matching.length > 0 ? matching[matching.length - 1].reason : undefined
 }
 
-/**
- * Resolve multiple verdict lines fail-closed: veto always dominates, and two
- * different non-veto verdicts are a contradiction rather than a pass.
- * @param {string[]} values
- * @param {string[]} warnings
- * @returns {'pass'|'fail'|'veto'|undefined}
- */
 function resolveVerdict(values, warnings) {
   if (values.length === 0) return undefined
   if (values.includes('veto')) {
@@ -279,38 +236,26 @@ function resolveVerdict(values, warnings) {
   return unique[0]
 }
 
-/**
- * Empty or placeholder text is not evidence that a fix was verified.
- * @param {unknown} value
- */
 function usableEvidence(value) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text) return false
   return !/^(not stated|none|n\/a|na|unknown|tbd|-+)$/iu.test(text)
 }
 
-/**
- * @param {string} line
- * @param {'FIXED'|'STILL'} head
- */
 function parseIssueReference(line, head) {
   const piped = line.split('|').map(part => part.trim())
   if (piped[0]?.toUpperCase() === head) {
-    if (!/^[A-Za-z0-9_-]{1,64}$/u.test(piped[1] ?? '')) return undefined
-    return { issueId: piped[1], evidence: asText(piped.slice(2).join(' | ')) ?? '' }
+    const id = (piped[1] ?? '').replace(/^`|`$/gu, '').trim()
+    if (!/^[A-Za-z0-9_-]{1,64}$/u.test(id)) return undefined
+    return { issueId: id, evidence: asText(piped.slice(2).join(' | ')) ?? '' }
   }
-  const match = line.match(new RegExp(`^${head}\\s*:\\s*([A-Za-z0-9_-]{1,64})\\s*(?:\\|\\s*)?(.*)$`, 'iu'))
+  const match = line.match(new RegExp(`^${head}\\s*:\\s*\`?([A-Za-z0-9_-]{1,64})\`?\\s*(?:\\|\\s*)?(.*)$`, 'iu'))
   if (!match) return undefined
   return { issueId: match[1], evidence: asText(match[2]) ?? '' }
 }
 
 /**
  * Parse the victory auditor's phase report.
- *
- *   VERDICT|pass|fail|veto|reason
- *   PHASE A|pass|provenance finding
- *   PHASE B|pass|integrity finding
- *   PHASE C|pass|evidence consistency finding
  *
  * @param {string} text
  */
@@ -330,12 +275,12 @@ export function parseAuditReport(text) {
     }
   }
   for (const rawLine of source.split('\n')) {
-    const line = rawLine.trim()
+    const line = normalizeProtocolLine(rawLine)
     if (!line) continue
     const piped = line.split('|').map(part => part.trim())
     const head = piped[0].toUpperCase()
     if (head === 'VERDICT') {
-      const value = (piped[1] ?? '').toLowerCase()
+      const value = (piped[1] ?? '').replace(/^(?:\*{1,2}|`)|(?:\*{1,2}|`)$/gu, '').trim().toLowerCase()
       if (!VERDICTS.has(value)) {
         warn(warnings, `Ignored VERDICT line with unknown value: ${line}`)
         continue
@@ -345,7 +290,8 @@ export function parseAuditReport(text) {
     }
     const phase = line.match(/^PHASE\s+([ABC])\s*[|:]\s*([^|]*)(?:\|.*)?$/iu)
     if (phase) {
-      const key = phase[1].toLowerCase(), value = phase[2].trim().toLowerCase()
+      const key = phase[1].toLowerCase()
+      const value = phase[2].trim().replace(/^(?:\*{1,2}|`)+|(?:\*{1,2}|`)+$/gu, '').trim().toLowerCase()
       if (seenPhases.has(key) || !['pass', 'fail'].includes(value)) {
         warn(warnings, `Ambiguous or invalid PHASE ${phase[1]}; treating it as fail.`)
         phases[key] = 'fail'
@@ -374,11 +320,6 @@ export function parseAuditReport(text) {
   return { verdict, reason, phases, warnings }
 }
 
-/**
- * Normalise a campaign task role into one of the four host presets.
- * @param {string} role
- * @returns {'implementer'|'explorer'|'reviewer'|'auditor'|undefined}
- */
 export function normalizeRole(role) {
   switch (String(role ?? '').toLowerCase()) {
     case 'implementer':
@@ -403,7 +344,6 @@ export function normalizeRole(role) {
   }
 }
 
-/** @param {string} role */
 export function presetForRole(role) {
   const normalized = normalizeRole(role)
   if (normalized === undefined) return undefined
@@ -415,62 +355,23 @@ export function presetForRole(role) {
   }[normalized]
 }
 
-/**
- * @param {string} role - source task role.
- * @returns {boolean} whether the role may write to the workspace.
- */
 export function isWriter(role) {
   return normalizeRole(role) === 'implementer'
 }
 
-/**
- * @param {string} role - source task role.
- * @returns {boolean} whether the role is the victory auditor.
- */
 export function isAuditor(role) {
   return normalizeRole(role) === 'auditor'
 }
 
-/**
- * @param {string} role - source task role.
- * @returns {boolean} whether the role is a read-only verifier.
- */
 export function isVerifier(role) {
   const normalized = normalizeRole(role)
   return normalized === 'reviewer' || normalized === 'auditor'
 }
 
-/**
- * Format the frozen campaign spec for every role prompt.  This is taken from
- * the confirmed spec object, not from the original request, task prompt, or
- * evidence package, so integrity restrictions and interview constraints cannot
- * be lost to truncation.
- *
- * @param {object} spec
- * @param {string} cwd
- * @returns {string}
- */
 function frozenSpecBlock(spec, cwd) {
   return formatFrozenSpec(spec, { cwd })
 }
 
-/**
- * Build the per-task runtime envelope appended to the campaign's base prompt.
- *
- * @param {object} options
- * @param {string} options.role - campaign task role.
- * @param {string} options.taskId
- * @param {string} options.mode
- * @param {string} options.runId
- * @param {string} options.cwd
- * @param {string} options.taskPrompt
- * @param {string} [options.originalRequest]
- * @param {object} [options.task] - campaign task (writeScope, issueProtocol, budget).
- * @param {object} [options.spec] - frozen campaign spec (authoritative).
- * @param {string} [options.evidence] - bounded evidence package.
- * @param {number} [options.round]
- * @returns {string}
- */
 export function buildRolePrompt({
   role,
   taskId,
@@ -501,7 +402,7 @@ export function buildRolePrompt({
       : '- Do not run tests, servers, or the acceptance command; the host is the only process that runs it. Judge the code and the evidence package below.',
     '- Do not change the user profile, open a browser, push to a remote, install packages, or delegate to another agent.',
     '- Do not claim to be the human and do not write the confirmation line. Only the host may confirm a run.',
-    `- Your model-facing tools are limited by policy to: ${normalized === 'implementer' ? 'read, glob, grep, edit, write, bash' : 'read, glob, grep'}.`,
+    `- Your model-facing tools are limited by policy to: ${normalized === 'implementer' ? 'read, glob, grep, edit, write, bash/pwsh' : 'read, glob, grep'}.`,
     '- Policy is not an OS jail. For the implementer, the write scope is honest intent enforced by the prompt; report any need to exceed it instead of exceeding it.',
   ]
   if (asText(originalRequest)) {
@@ -558,19 +459,6 @@ export function buildRolePrompt({
   return lines.join('\n')
 }
 
-/**
- * Build the evidence block shown to reviewers and the auditor.
- * @param {object} input
- * @param {object} [input.check] - collectEvidence check.
- * @param {object[]} [input.files] - collectEvidence file snapshots.
- * @param {object[]} [input.verdicts] - reviewer verdicts from this run.
- * @param {object} [input.ledger] - campaign ledger.
- * @param {object[]} [input.reports] - worker reports (bounded).
- * @param {object[]} [input.timeline] - campaign trace entries.
- * @param {string} [input.acceptanceCommand]
- * @param {string} [input.originalRequest]
- * @param {number} [max]
- */
 export function buildEvidencePackage({
   check,
   files = [],
@@ -613,7 +501,7 @@ export function buildEvidencePackage({
   if (verdicts.length > 0) {
     parts.push('Independent verdicts:')
     for (const verdict of verdicts) {
-      parts.push(`- ${verdict.role}/${verdict.taskId}: ${verdict.verdict}${verdict.reason ? ` — ${verdict.reason}` : ''}`)
+      parts.push(`- ${verdict.role}/${verdict.taskId}: ${verdict.verdict ?? verdict.outcome}${verdict.reason ? ` — ${verdict.reason}` : ''}`)
     }
   }
   if (timeline.length > 0) {

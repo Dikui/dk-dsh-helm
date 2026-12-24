@@ -22,11 +22,16 @@ function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = 
   const routes = new Map();
   let peer;
   const owner = { principal: { kind: 'owner' } };
+  const devicePeers = new Set();
   const ctx = { inject(_, apply) {
-    apply({ webServer: { host }, connection: { browserPeer: owner, allowsRemoteAuthorities,
-      admit: () => ({ peer }), fetch: { register({ path, methods, fetch }) {
-        for (const method of methods) routes.set(`${method} ${path}`, fetch);
-      } } } });
+    apply({
+      get: name => (name === 'deviceHub' ? { lookup: candidate => (devicePeers.has(candidate) ? { id: 'dev-1' } : undefined) } : undefined),
+      webServer: { host },
+      connection: { browserPeer: owner, allowsRemoteAuthorities,
+        admit: () => ({ peer }), fetch: { register({ path, methods, fetch }) {
+          for (const method of methods) routes.set(`${method} ${path}`, fetch);
+        } } },
+    });
   } };
   registerSwarmLive({ state, finish, ctx });
   // Replace profile storage with an isolated record for model-options GET/POST.
@@ -41,6 +46,7 @@ function harness({ host = '127.0.0.1', allowsRemoteAuthorities = false, state = 
     return (await routes.get(`${method} ${path}`)(request)).json();
   }
   return {
+    devicePeers,
     read: (data = payload, ...rest) => call('/api/dk-swarm/liveView', data, ...rest),
     status: (data, ...rest) => call('/api/dk-swarm/status', data, ...rest),
     finish: (data, ...rest) => call('/api/dk-swarm/finish', data, ...rest),
@@ -110,6 +116,16 @@ test('LiveShare, API owners and anonymous callers cannot access the Helm routes'
     assert.equal((await api.saveOptions({ options: [{ provider: 'sample', model: 'private' }] }, peer)).error.code, 'swarm/forbidden');
   }
   assert.deepEqual((await api.getOptions()).value.options, []);
+});
+
+test('deviceHub-bound browser login Peers are admitted as browser owners', async () => {
+  const api = harness({ finish: () => ({ failed: [] }) });
+  const browserLoginPeer = { principal: { kind: 'owner' } };
+  api.devicePeers.add(browserLoginPeer);
+  assert.equal((await api.read(payload, browserLoginPeer)).ok, true);
+  assert.equal((await api.status({ sessionId: 'root' }, browserLoginPeer)).ok, true);
+  assert.equal((await api.finish({ sessionId: 'root', runNumber: 1 }, browserLoginPeer)).ok, true);
+  assert.equal((await api.getOptions(browserLoginPeer)).ok, true);
 });
 
 test('only the live read shape reaches the board; aborted requests never project it', async () => {
@@ -229,4 +245,62 @@ test('installed Connection: signed browser owner can use Helm with trusted hosts
     assert.equal((await fetch(url, { headers: ownerHeaders })).status, 404);
     await swarm.dispose(); fibers.pop();
     assert.equal((await read(ownerHeaders)).status, 404);
+  });
+
+test('installed Token + DeviceHub: real signed browser login cookie succeeds while /connect API cookie is rejected',
+  { skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest' }, async (t) => {
+    const require = createRequire(runtime);
+    const { Context } = require('@deepseek-ai/cordis');
+    const host = new Context();
+    const fibers = [];
+    t.after(async () => { for (const fiber of fibers.reverse()) await fiber.dispose(); });
+    const records = new Map();
+    host.provide('credentials', {
+      readRecord: async key => records.get(key),
+      modifyRecord: async (key, update) => {
+        const current = records.get(key);
+        const next = await update(current);
+        if (next !== undefined) records.set(key, next);
+        return records.get(key);
+      },
+    });
+    fibers.push(await host.plugin(require('@deepseek-ai/dsh-host-webserver').default, { host: '127.0.0.1', port: 0 }));
+    fibers.push(await host.plugin(require('@deepseek-ai/dsh-client-connection')));
+    fibers.push(await host.plugin(require('@deepseek-ai/dsh-device-hub').default, { maxDevices: 16, pollIntervalMs: 60000 }));
+    fibers.push(await host.plugin(require('@deepseek-ai/dsh-host-authentication-token'), { logoutRealm: 'helm-test' }));
+    fibers.push(await host.plugin({ apply(ctx) {
+      registerSwarmLive({ ctx, state: fixtureState(), finish: () => ({ failed: [] }) });
+    } }));
+
+    const base = host.webServer.getOrigin();
+    const entries = [];
+    host.emit('webserver/entry-url', base, entries);
+    assert.equal(entries.length, 1);
+    const entryUrl = new URL(entries[0].url);
+    const token = entryUrl.searchParams.get('token');
+    assert.ok(token);
+
+    // 1. Exchange launch token for a real browser v1 session cookie.
+    const loginRes = await fetch(entryUrl, { redirect: 'manual' });
+    assert.equal(loginRes.status, 303);
+    const browserCookie = loginRes.headers.getSetCookie()[0].split(';')[0];
+
+    // 2. Exchange launch token on /connect for a v2 API operator cookie.
+    const apiRes = await fetch(new URL(`/connect?token=${token}&interactions=answer`, base), { redirect: 'manual' });
+    assert.equal(apiRes.status, 302);
+    const apiCookie = apiRes.headers.getSetCookie()[0].split(';')[0];
+
+    const callStatus = cookie => fetch(new URL('/api/dk-swarm/status', base), {
+      method: 'POST',
+      headers: { ...(cookie ? { cookie } : {}), origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'root' }),
+    });
+
+    const okBrowser = await callStatus(browserCookie);
+    assert.equal(okBrowser.status, 200);
+    assert.deepEqual(await okBrowser.json(), { ok: true, value: { running: false, hasBoard: true } });
+
+    const deniedApi = await callStatus(apiCookie);
+    assert.equal(deniedApi.status, 403);
+    assert.equal((await deniedApi.json()).error.code, 'swarm/forbidden');
   });

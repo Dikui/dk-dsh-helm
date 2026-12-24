@@ -5,12 +5,12 @@ import { formatStatus } from './host-tools.js';
 import { coordinationCommand, coordinationHelp } from './coordination-commands.js';
 
 const USAGE = [
-  'Swarm — a shared board for a lead session and native teammates.',
+  'Swarm — explicit multi-agent collaboration on a shared board in any root session.',
   '',
-  'Select Swarm mode in the Mode menu of a new session and chat normally. The lead answers ordinary questions directly.',
-  'For independent work, a second check, or an explicit request to use Swarm, the lead starts a run and adds teammates.',
-  'During a run you can ask the lead follow-up questions. After finish, the same session returns to on-demand collaboration.',
-  'Slash commands below manage the board and teammates; they do not start a run.',
+  'Ordinary chat stays untouched without Swarm prompts or tools. Use /swarm <task> in any root session to start a team run.',
+  'During a run you can ask the lead follow-up questions. After /swarm finish, the session returns to ordinary chat and retains board history.',
+  'If your task begins with a management verb or a dash, prefix it with -- (e.g. /swarm -- status audit).',
+  '/swarm [--] <task>                  Start a Swarm run and queue the task for the lead coordinator',
   '/swarm init [title]                 Create a board for manual management (does not start a task)',
   '/swarm add <name> [flags] <task>    Spawn a teammate (alias: start)',
   '  flags: --role worker|monitor  --channel <name>  --wake mentions|anything',
@@ -101,19 +101,29 @@ export function registerSwarmCommands(host) {
     definitionId: '@local/dk-dsh-swarm.commands',
     name: 'swarm',
     description: 'Manage the Swarm board, teammates, posts and deliveries.',
-    input: { hint: 'status | finish | help' },
+    input: { hint: '[--] <task> | status | finish | help', attachments: true },
     async handler(invocation) {
-      const { agent, rawInput, signal } = invocation;
+      const { agent, rawInput, attachments = [], signal } = invocation;
       try {
         signal?.throwIfAborted?.();
         const text = (rawInput ?? '').trimStart();
         const head = /^\S+/.exec(text)?.[0] ?? '';
         const verb = head.toLowerCase();
-        if (!verb || verb === 'help' || verb === '-h' || verb === '--help') {
+        const isHelp = !verb || verb === 'help' || verb === '-h' || verb === '--help';
+        if (attachments.length > 0 && (isHelp || (verb !== '--' && MANAGEMENT.has(verb)))) {
+          return { kind: 'error', text: 'Attachments only accompany a task launch: /swarm [--] <task>.' };
+        }
+        if (isHelp) {
           return { kind: 'success', text: USAGE };
         }
-        if (!MANAGEMENT.has(verb)) {
-          return { kind: 'error', text: 'Send a regular chat message instead of /swarm <task>. To request teammates, ask the lead to use Swarm. If needed, select Swarm mode in the Mode menu of a new session. For management commands, use /swarm help.' };
+        if (verb === '--' || !MANAGEMENT.has(verb)) {
+          if (verb !== '--' && head.startsWith('-')) {
+            return { kind: 'error', text: `Unknown /swarm option "${head}". Use /swarm -- <task> if your task begins with a dash.\n\n${USAGE}` };
+          }
+          const task = (verb === '--' ? text.slice(head.length) : text).trim();
+          if (!task) throw failure('INVALID_ARGUMENT', 'usage: /swarm [--] <task>');
+          await host.launchTask(agent, task, { attachments, signal });
+          return { kind: 'success', text: `Swarm run queued: ${oneLine(task, 200)}` };
         }
         const words = splitWords(text.slice(head.length));
 
@@ -133,7 +143,7 @@ export function registerSwarmCommands(host) {
 
         let entry = host.state.resolve(agent);
         if (!entry) {
-          throw failure('NOT_MEMBER', 'no Swarm board here yet. In Swarm mode, chat normally or ask the lead to use Swarm. For manual setup in a root session, use /swarm init.');
+          throw failure('NOT_MEMBER', `no Swarm board here yet. Start a run with /swarm <task> (or /swarm -- <task> when the task begins with "${verb}"), or create a manual board with /swarm init.`);
         }
 
         const coordination = await coordinationCommand(host, invocation, verb, words);

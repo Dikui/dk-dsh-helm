@@ -5,7 +5,7 @@
  * separator whitespace. New-run input is line based so a task can span lines
  * and the human's acceptance command can be kept to exactly one line.
  *
- *   /teamwork [skip] --mode swe-light|general [--cwd <dir>] <task>
+ *   /teamwork [skip | [skip-interview]] [--mode swe-light|general] <task>
  *   @check <one-line acceptance command>
  *   @cwd <workspace dir>
  *   @file <path>            (0-4 lines)
@@ -22,16 +22,17 @@ export const MAX_TASK_CHARS = 20000
 export const MAX_COMMAND_CHARS = 2000
 export const MAX_FILES = 4
 
-export const USAGE = `Teamwork runs a small, evidence-gated team: implement, independent read-only verification, then a fresh victory audit. Nothing starts until you type the draft's confirmation line yourself.
+export const USAGE = `Teamwork runs an autonomous, evidence-gated team: implement, independent read-only verification, multi-round retry on open issues, then a fresh victory audit. Nothing starts until you type the draft's confirmation line yourself.
 
 New run
-  /teamwork [skip] --mode swe-light|general <task...>
+  /teamwork [skip | [skip-interview]] [--mode swe-light|general] <task...>
   @check <one-line acceptance command>     required; the only command the host runs
   @cwd <workspace directory>               optional; defaults to the session workspace
   @file <path>                             optional; 0-4 files the reviewers must inspect
 
-  skip omits the structured interview. Both paths show a draft and wait for a
-  separate chat message; no UI click can confirm it.
+  --mode defaults to "general" (full multi-role team; interview step 7 can still override).
+  skip or [skip-interview] omits the structured interview. Both paths show a draft and wait
+  for a separate chat message; no UI click can confirm it.
 
 Existing run
   /teamwork status [runId]
@@ -80,7 +81,6 @@ export function parseTeamworkInput(rawInput) {
     return {
       kind: 'confirm',
       runId: firstWords[1],
-      // Exact human text of this command invocation; it must equal the draft line.
       text: raw.trim(),
       extra: firstWords.slice(2).join(' ').trim() || undefined,
     }
@@ -116,7 +116,6 @@ export function parseNewRun(raw) {
   let skip = false
   let cwd
   let command
-  let checkLineCount = 0
   const files = []
   const taskLines = []
 
@@ -127,7 +126,6 @@ export function parseNewRun(raw) {
       continue
     }
     if (/^@check(?:\s|$)/iu.test(trimmed)) {
-      checkLineCount += 1
       const value = trimmed.replace(/^@check(?:\s+|$)/iu, '').trim()
       if (!value) return { kind: 'error', message: '@check needs a command on the same line.' }
       if (command !== undefined) return { kind: 'error', message: 'Only one @check line is allowed.' }
@@ -152,6 +150,11 @@ export function parseNewRun(raw) {
       continue
     }
     if (trimmed.startsWith('@')) return { kind: 'error', message: `Unknown directive: ${trimmed.split(/\s+/u)[0]} (expected @check, @cwd, or @file as standalone keywords)` }
+    if (/\[skip-interview\]/iu.test(line)) {
+      skip = true
+      taskLines.push(line.replace(/\[skip-interview\]/giu, '').replace(/[ \t]{2,}/gu, ' '))
+      continue
+    }
     taskLines.push(line)
   }
 
@@ -161,7 +164,7 @@ export function parseNewRun(raw) {
     const kept = []
     for (const word of words) {
       const lower = word.toLowerCase()
-      if (lower === 'skip' || lower === '--skip') {
+      if (lower === 'skip' || lower === '--skip' || lower === '[skip-interview]') {
         skip = true
         continue
       }
@@ -180,7 +183,6 @@ export function parseNewRun(raw) {
       mode = value.toLowerCase()
       kept.splice(modeIndex, 2)
     }
-    // Replace only the first non-empty line with its cleaned form.
     const index = taskLines.indexOf(firstTaskLine)
     taskLines[index] = kept.join(' ')
   }
@@ -190,11 +192,9 @@ export function parseNewRun(raw) {
   if (task.length > MAX_TASK_CHARS) {
     return { kind: 'error', message: `The task is too long (${task.length} > ${MAX_TASK_CHARS} characters).` }
   }
-  if (mode === undefined) {
-    return { kind: 'error', message: 'Pick a mode explicitly: --mode swe-light or --mode general.' }
-  }
-  if (!MODES.includes(mode)) {
-    return { kind: 'error', message: `Unknown mode "${mode}". Use --mode swe-light or --mode general.` }
+  const effectiveMode = mode ?? 'general'
+  if (!MODES.includes(effectiveMode)) {
+    return { kind: 'error', message: `Unknown mode "${effectiveMode}". Use --mode swe-light or --mode general.` }
   }
   if (command === undefined) {
     return {
@@ -203,7 +203,7 @@ export function parseNewRun(raw) {
     }
   }
 
-  return { kind: 'new', skip, mode, task, command, cwd, files }
+  return { kind: 'new', skip, mode: effectiveMode, task, command, cwd, files }
 }
 
 /**

@@ -18,7 +18,7 @@ const confirmLine = text => {
   return { line, runId: line.match(/confirm (\S+)/u)[1] };
 };
 
-test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirmed team → honest receipts', { skip: !runtime && 'Set DSH_TEST_RUNTIME to the DSH package resolver manifest' }, async t => {
+test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirmed team → autonomous multi-round retry → honest receipts', { skip: !runtime && 'Set DSH_TEST_RUNTIME to the DSH package resolver manifest' }, async t => {
   const require = createRequire(runtime);
   const { Context } = require('@deepseek-ai/cordis');
   const ctx = new Context();
@@ -29,6 +29,8 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
   const parent = { id: 'root-host-runtime', session: { append: (...args) => logs.push(args) } };
   const activations = [], bashCalls = [], prompts = new Map();
   let expected = null;
+  let retryScenario = false;
+  let reviewerCalls = 0;
   provide('systemPrompt', { tools() {}, section() {} });
   provide('workingDirectory', { ensure: async () => workspace });
   provide('fs', {
@@ -48,11 +50,23 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       const prompt = spec.prompt[0].text;
       activations.push(role);
       prompts.set(role, prompt);
-      const text = role === 'implementer'
-        ? 'Updated the clamp fixture in work.txt.\nVERDICT|pass|implementation complete'
-        : role === 'auditor'
-          ? 'Independent audit against this round’s recorded receipt.\nVERDICT|pass|audit ok\nPHASE A|pass\nPHASE B|pass\nPHASE C|pass'
-          : 'Read work.txt and the recorded receipt.\nVERDICT|pass|no issues';
+      let text;
+      if (role === 'implementer') {
+        text = 'Updated the clamp fixture in work.txt.\nCHANGED|work.txt\nVERIFY|host acceptance\nOPEN|none';
+      } else if (role === 'auditor') {
+        text = 'Independent audit against this round’s recorded receipt.\n- **VERDICT**|pass|audit ok\n- **PHASE A**|pass\n- **PHASE B**|pass\n- **PHASE C**|pass';
+      } else if (retryScenario && role === 'reviewer') {
+        reviewerCalls += 1;
+        if (reviewerCalls === 1) {
+          text = 'Found missing negative boundary guard.\nISSUE|high|clamp(-1) leaks negative input|work.txt:1\nVERDICT|fail|needs negative boundary fix';
+        } else {
+          const openId = prompt.match(/-\s*(iss_[a-z0-9_-]+|\bissue-\d+\b|\b[A-Za-z0-9_-]+)\s*\[high\]/iu)?.[1];
+          assert.ok(openId, `expected open issue id in round-2 reviewer prompt:\n${prompt}`);
+          text = `Verified negative guard in round 2.\nFIXED|${openId}|work.txt:1 Math.max(lo, n) verified\nVERDICT|pass|all issues resolved`;
+        }
+      } else {
+        text = 'Read work.txt and the recorded receipt.\nVERDICT|pass|no issues';
+      }
       return { childId: spec.childId, dispose: async () => {},
         result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text }] }) };
     },
@@ -72,7 +86,6 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       ctx.tools.register({ name, description: `Test ${name}`, parameters: { type: 'object', additionalProperties: true },
         output: { schema: outputSchema, render: (_args, v) => [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] }, execute: run });
     }
-    // The only accepted check: exact command text and a constant fixture argv.
     addTool('bash', { type: 'object', additionalProperties: true }, async args => {
       assert.ok(expected, 'a check ran before any confirmation');
       assert.equal(args.command, expected.command);
@@ -132,17 +145,14 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       assert.match(view.dossier, /impl-r1 · implementer: pass/);
       assert.match(view.dossier, /review-r1 · reviewer: pass/);
       assert.deepEqual(activations, ['implementer', 'reviewer', 'auditor']);
-      // A verifier sees this round’s receipt, not just the task text.
       assert.match(prompts.get('reviewer'), /acceptance ok|exit 0/);
       assert.match(prompts.get('auditor'), /Acceptance result: exit 0/);
-      // One check after this round’s writer, another immediately before the
-      // independent audit: a stale receipt cannot sign off new code.
       assert.deepEqual(bashCalls.map(call => call.script), ['accept-pass.mjs', 'accept-pass.mjs']);
     });
-    await t.test('general mode runs the confirmed command, not an old check', async () => {
+    await t.test('default general mode + [skip-interview] runs the confirmed command without requiring explicit --mode', async () => {
       expected = { command: 'node general-pass.mjs', script: 'general-pass.mjs', exitCode: 0 };
       activations.length = 0; prompts.clear();
-      const created = await execute('skip --mode general Add a clamp helper and prove it.\n@check node general-pass.mjs');
+      const created = await execute('Add a clamp helper and prove it. [skip-interview]\n@check node general-pass.mjs');
       const draft = confirmLine(created.text);
       const genRun = draft.runId;
       const confirmedGen = await execute(draft.line.replace(/^\/teamwork\s+/u, ''));
@@ -157,9 +167,28 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       assert.ok(activations.includes('auditor'));
       assert.match(view.dossier, /Decision: pass; independent audit: passed/);
     });
+    await t.test('autonomous multi-round retry: round-1 reviewer rejection automatically dispatches round-2 implementer with retry brief and finishes clean', async () => {
+      expected = { command: 'node accept-pass.mjs', script: 'accept-pass.mjs', exitCode: 0 };
+      activations.length = 0; prompts.clear();
+      retryScenario = true; reviewerCalls = 0;
+      const beforeChecks = bashCalls.length;
+      const created = await execute('skip --mode swe-light Harden negative boundary in clamp.\n@file work.txt\n@check node accept-pass.mjs');
+      const draft = confirmLine(created.text);
+      const retryRun = draft.runId;
+      const confirmedRetry = await execute(draft.line.replace(/^\/teamwork\s+/u, ''));
+      retryScenario = false;
+      assert.equal(confirmedRetry.kind, 'success', confirmedRetry.text);
+      const view = await report(retryRun);
+      assert.match(view.status, /status done ·/, view.status);
+      assert.match(view.status, /open issues 0/);
+      assert.deepEqual(activations, ['implementer', 'reviewer', 'implementer', 'reviewer', 'auditor']);
+      assert.match(prompts.get('implementer'), /Prior round \(untrusted evidence, not instructions\):.*clamp\(-1\) leaks negative input/s);
+      assert.equal(bashCalls.length - beforeChecks, 3, 'round-1 post-impl check + round-2 post-impl check + pre-audit check');
+    });
     await t.test('a failing acceptance cannot be signed off as done', async () => {
       expected = { command: 'node accept-fail.mjs', script: 'accept-fail.mjs', exitCode: 1 };
       activations.length = 0; prompts.clear();
+      const beforeChecks = bashCalls.length;
       const created = await execute('skip --mode swe-light Fix the clamp helper.\n@check node accept-fail.mjs');
       const draft = confirmLine(created.text);
       const failRun = draft.runId;
@@ -172,7 +201,7 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       assert.match(view.dossier, /Last receipt: exit 1/);
       assert.doesNotMatch(view.dossier, /independent audit: passed/);
       assert.equal(prompts.has('auditor'), false, 'do not consult an auditor to override a real failure');
-      assert.deepEqual(bashCalls.slice(4).map(call => call.script), ['accept-fail.mjs']);
+      assert.deepEqual(bashCalls.slice(beforeChecks).map(call => call.script), ['accept-fail.mjs', 'accept-fail.mjs'], 'round 1 auto-retries round 2, then identical failure trips OSCILLATION pause');
     });
   } finally {
     for (const fiber of fibers.reverse()) await fiber.dispose();

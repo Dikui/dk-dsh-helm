@@ -1,10 +1,11 @@
 ---
-name: pstack-mode
-user-invocable: false
-description: In Pstack mode, use the desired outcome to select a workflow for investigating a design decision, diagnosing a defect, comparing implementations, verification or delivery. Also use for named pstack methods and questions about the mode.
+name: pstack
+disable-model-invocation: true
+user-invocable: true
+description: Select an engineering workflow by desired outcome for investigating a design decision, diagnosing a defect, comparing implementations, verification or delivery. Invoke explicitly with /pstack (or upstream alias /poteto-mode).
 ---
 
-# Pstack mode
+# Pstack
 
 **First read the sibling [DSH adapter](adapter.md).** Start at the skill base directory returned by the host. Resolve entry links there, then resolve links in a reference from that reference's directory. Never assume the current working directory is the plugin. If the host does not supply a readable skill base, adapter or required reference, name the missing resource and stop that route. Do not guess a checkout, fetch a substitute or run upstream software.
 
@@ -41,10 +42,10 @@ State the user's goal, smallest useful outcome and what observation would dispro
 
 - Designing or changing code? Choose [design principles](references/principles/design.md) for scope, product tradeoffs or competing shapes; [architecture principles](references/principles/architecture.md) for types, ownership, boundaries, concurrency or migration; [evidence and execution principles](references/principles/evidence.md) for tests, measured claims, delegation or recurring mistakes. Read the triggered rule; cite it only alongside the specific decision it changed.
 - Explaining, teaching, framing a prompt, reconstructing recent context or catching someone up? Use [understanding and handoffs](references/helpers/understand.md).
-- Crossing a function boundary, comparing candidates, fanning out work, reviewing intent or effects outside a diff? Use [design and review](references/helpers/design-review.md). For any delegation, read the [worker and verifier contract](references/roles.md) and start each worker brief with the actual adapter and contract paths to read before acting.
+- Crossing a function boundary, comparing candidates, fanning out work, reviewing intent or effects outside a diff? Use [design and review](references/helpers/design-review.md). For any delegation, read the [worker and verifier contract](references/roles.md) and start each worker brief with the actual adapter and contract paths to read before acting; delegated workers must never re-run this router or call human-question tools (`ask_user_question`).
 - Building a check, validating a metric, maintaining a feature map, model or proof? Use [verification](references/helpers/verify.md).
 - Editing TypeScript, comments, prose or an agent-facing rule? Use [craft and correction](references/helpers/craft.md).
-- No narrower playbook, need a decision trail, want setup/help, a personal mode, or an integration not shipped here? Use [run design and capability limits](references/helpers/operate.md). Helper names are headings for local reading, not commands or other installed skills.
+- No narrower playbook, need a decision trail, want setup/help, a personal mode, or an integration not shipped here? Use [run design and capability limits](references/helpers/operate.md). Every specialist helper and `principle-*` rule can also be invoked directly by the user via `/<skill-name>` (with upstream `swarm` exposed as `/pstack-swarm` so `/swarm` remains reserved for Swarm team sessions).
 
 ## Evidence and authority
 

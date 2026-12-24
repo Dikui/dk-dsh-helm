@@ -1,1 +1,6 @@
-{"meta":{"title":"DK Helm","description":"统一安装和更新 Boost、Swarm、Pstack 与 Teamwork。可使用 /boost、/teamwork 命令，也可在新会话中选择 Swarm 或 Pstack 模式。"}}
+{
+  "meta": {
+    "title": "DK Helm",
+    "description": "为任意 DSH 会话提供 Boost（/boost）、Swarm（/swarm 与 Helm 看板）、Pstack（/pstack 显式技能）与 Teamwork（/teamwork），无需切换顶层 Mode。"
+  }
+}

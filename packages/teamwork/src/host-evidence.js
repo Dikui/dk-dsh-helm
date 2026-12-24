@@ -40,9 +40,23 @@ async function call(ctx, agent, signal, name, args) {
  * @param {{timeoutMs?: number}} [options]
  * @returns {Promise<{check: object, files: object[]}>}
  */
-export async function collectTeamworkEvidence(ctx, agent, { cwd, files = [], command }, signal, { timeoutMs = 180000 } = {}) {
+function resolveShellTool(ctx, agent, explicit) {
+  if (explicit === 'bash' || explicit === 'pwsh') return explicit
+  try {
+    if (typeof ctx.tools?.get === 'function') {
+      if (ctx.tools.get('bash', agent) !== undefined) return 'bash'
+      if (ctx.tools.get('pwsh', agent) !== undefined) return 'pwsh'
+    }
+  } catch {
+    // Fall back to the platform default when no lookup helper is stubbed.
+  }
+  return process.platform === 'win32' ? 'pwsh' : 'bash'
+}
+
+export async function collectTeamworkEvidence(ctx, agent, { cwd, files = [], command, shellTool }, signal, { timeoutMs = 180000 } = {}) {
   const root = await ctx.fs.resolve(cwd, { signal })
-  const checkResult = await call(ctx, agent, signal, 'bash', {
+  const shell = resolveShellTool(ctx, agent, shellTool)
+  const checkResult = await call(ctx, agent, signal, shell, {
     description: 'Run the human-confirmed Teamwork acceptance check',
     command,
     workdir: cwd,

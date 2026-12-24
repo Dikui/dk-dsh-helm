@@ -1,1 +1,6 @@
-{"meta":{"title":"DK Helm","description":"Install and update Boost, Swarm, Pstack and Teamwork together. Use /boost and /teamwork, or start a session in Swarm or Pstack mode."}}
+{
+  "meta": {
+    "title": "DK Helm",
+    "description": "Boost (/boost), Swarm (/swarm + Helm board), Pstack (/pstack skill), and Teamwork (/teamwork) for any DSH session — no separate Mode required."
+  }
+}

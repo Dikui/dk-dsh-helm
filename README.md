@@ -1,13 +1,13 @@
 # dk-dsh-helm
 
-**Helm 是这四个 DSH 组件的统一安装包。** 每个 profile 只需安装一次 `dk-dsh-helm`，之后升级这一个包即可。组件仍各有使用入口，不会因为一起安装就一起执行。目标宿主为 DSH `0.3.0-rc.1`。
+**Helm 是这四个 DSH 组件的统一安装包。** 每个 profile 只需安装一次 `dk-dsh-helm`，之后升级这一个包即可。四个组件均与各自方案来源原生一致，统一通过 `/` 斜杠显式触发，不注册额外顶层 DSH Mode，也不污染日常普通会话提示词。目标宿主为 DSH `0.3.0-rc.1+`。
 
-| 组件 | 安装 Helm 后如何使用 |
+| 组件 | 方案来源与安装后如何使用 |
 | --- | --- |
-| [Boost](packages/boost/README.md) | `/boost`：一个执行者完成任务，一个独立复核者先盲审，再对照执行报告。 |
-| [Swarm](packages/swarm/README.md) | 新会话选择 `Mode → Swarm mode`，按需派工，在 Helm 标签查看黑板。 |
-| [Pstack](packages/pstack/README.md) | 新会话选择 `Mode → Pstack mode`，按任务调用随包的工程流程。 |
-| [Teamwork](packages/teamwork/README.md) | `/teamwork`：先人工确认规格，再派工、验收和审计。 |
+| [Boost](packages/boost/README.md) | 对齐 Google Antigravity `/boost`：直接 `/boost <任务>`（支持实现与根因调查，可选 `@file` / `@check`），执行者完成后由只读全库盲审员锁定初判，失败时自动触发改进修复与二次终验。 |
+| [Swarm](packages/swarm/README.md) | 对齐 Google Antigravity `/swarm`：在任意根会话输入 `/swarm <任务>` 启动多人黑板协作，在 Helm 标签查看实时看板、成员状态、依赖图与模型候选。 |
+| [Pstack](packages/pstack/README.md) | 对齐 Lauren Tan (`poteto`) `pstack` (`v0.15.51`)：在任意会话显式输入 `/pstack`、`/poteto-mode` 或全部 60 个独立 `/<skill>` 技能（如 `/arena`、`/interrogate`、`/ketchup`、`/unslop`、`/no-comments` 等），普通回合零提示词污染。 |
+| [Teamwork](packages/teamwork/README.md) | 对齐 Google Antigravity `/teamwork`：`/teamwork <目标>` 经访谈（或 `[skip-interview]`）人工确认冻结规格后，跨轮次自治执行、问题账本追踪、打回自动续跑直至三阶段终局审计通过。 |
 
 ## 安装与更新
 
@@ -27,7 +27,7 @@
 
 ### 从旧的独立包迁移
 
-先结束正在运行的协作任务。在同一 profile 中停用或移除旧的 `@local/dk-dsh-boost`、`@local/dk-dsh-swarm`、`@local/dk-dsh-pstack` 和 `@local/dk-dsh-teamwork`（仅处理实际装过的），再安装 Helm。**不要同时启用新旧包**：它们注册相同的命令和预设。若 Chronos 的旧轮次仍依赖 Pstack 独立执行器，先按 [Pstack 迁移说明](packages/pstack/README.md#在-chronos-中使用-pstack-mode)处理，再切换。
+先结束正在运行的协作任务。在同一 profile 中停用或移除旧的 `@local/dk-dsh-boost`、`@local/dk-dsh-swarm`、`@local/dk-dsh-pstack` 和 `@local/dk-dsh-teamwork`（仅处理实际装过的），再安装 Helm。**不要同时启用新旧包**：它们注册相同的命令和预设。
 
 ## 开发验证
 

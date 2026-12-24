@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { PSTACK_SKILL_NAMES } from '../index.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const pstack = 'packages/pstack'
 
-test('the Helm tarball ships Pstack as a native mode, not a standalone solver', async t => {
+test('the Helm tarball ships Pstack and all 60 upstream poteto/pstack skills as explicit user-invocable skills, without a Mode preset', async t => {
   const parent = realpathSync(tmpdir())
   const temp = realpathSync(mkdtempSync(join(parent, 'pstack-dist-')))
   t.after(() => {
@@ -25,8 +26,9 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
   })
   const [pack] = JSON.parse(output)
   const files = pack.files.map(({ path }) => path)
-  const entry = `${pstack}/skills/pstack-mode`
-  assert.deepEqual(files.filter(path => path.startsWith(`${pstack}/`) && path.endsWith('/SKILL.md')), [`${entry}/SKILL.md`])
+  const entry = `${pstack}/skills/pstack`
+  const expectedSkillFiles = [...PSTACK_SKILL_NAMES].map(slug => `${pstack}/skills/${slug}/SKILL.md`).sort()
+  assert.deepEqual(files.filter(path => path.startsWith(`${pstack}/`) && path.endsWith('/SKILL.md')).sort(), expectedSkillFiles)
   for (const path of [
     `${pstack}/README.md`, `${pstack}/cordis.patch.yml`, `${entry}/adapter.md`,
     `${entry}/references/playbooks/bug-fix.md`, `${entry}/references/playbooks/investigation.md`,
@@ -36,10 +38,8 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
   const installed = join(temp, 'node_modules', '@local', 'dk-dsh-helm')
   mkdirSync(installed, { recursive: true })
   execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', installed], { timeout: 15000 })
-  // Let the consumer resolve the package by the name its exports use.
   symlinkSync(installed, join(temp, 'node_modules', 'dk-dsh-helm'), 'dir')
-  // Use the source tree as the inventory so an omitted playbook also fails this check.
-  const resources = readdirSync(join(root, entry), { recursive: true, withFileTypes: true })
+  const resources = readdirSync(join(root, `${pstack}/skills`), { recursive: true, withFileTypes: true })
   for (const file of resources.filter(file => file.isFile())) {
     const source = join(file.parentPath, file.name)
     const path = relative(root, source)
@@ -55,55 +55,43 @@ test('the Helm tarball ships Pstack as a native mode, not a standalone solver', 
   assert.ok(!existsSync(join(installed, pstack, 'solver')))
   assert.ok(!existsSync(join(installed, 'solver')))
   const patch = `./${pstack}/cordis.patch.yml`
-  assert.ok(Array.isArray(manifest.dsh.bundle.patch) && manifest.dsh.bundle.patch.includes(patch), `missing Pstack preset: ${patch}`)
+  assert.ok(Array.isArray(manifest.dsh.bundle.patch) && manifest.dsh.bundle.patch.includes(patch), `missing Pstack patch: ${patch}`)
 
   const runtime = process.env.DSH_TEST_RUNTIME
-  await t.test('installed DSH discovers and reads the packed entry from a separate consumer workspace', {
+  await t.test('installed DSH discovers and reads packed /pstack and upstream /<skill> entries from a separate consumer workspace', {
     skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest',
   }, async () => {
     const require = createRequire(runtime)
     const { Context } = require('@deepseek-ai/cordis')
-    const { createScope, bindScopeParent } = require('@deepseek-ai/dsh-scope')
     const { loadOverlayPatches, composeEntries } = require('@deepseek-ai/dsh-app-boot')
-    const { interpolate } = require('@deepseek-ai/cordis-plugin-loader')
     const workspace = join(temp, 'consumer')
     mkdirSync(workspace)
     const patches = loadOverlayPatches('dsh', join(installed, patch))
-    const [row] = composeEntries([patches], assert.fail)
-    // The Loader interpolates `!!js` against a real Context, which always answers get().
-    const plugins = interpolate({
-      baseUrl: join(temp, 'host.js'),
-      get: name => (name === 'profileContext' ? { startedBundles: [] } : undefined),
-    }, row.config.plugins)
-    // Resolve the plugin through this consumer's node_modules, never back into the source tree.
+    const rows = composeEntries([patches], assert.fail)
+    assert.deepEqual(rows, [{ id: 'dk-pstack-skill', name: 'dk-dsh-helm/pstack' }])
     const consumerRequire = createRequire(join(temp, 'host.js'))
-    const policy = plugins.find(p => p.name === 'dk-dsh-helm/pstack')
-    assert.ok(policy, 'preset must mount the packed policy')
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(runtime).href
     try {
-      await ctx.plugin(require('@deepseek-ai/dsh-session-data').SessionDataService)
-    await ctx.plugin(require('@deepseek-ai/dsh-session-projection').SessionProjectionRegistry)
-    await ctx.plugin(require('@deepseek-ai/dsh-system-prompt').default)
       await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
-      const key = {}, agent = {}
-      const preset = createScope(ctx, key)
-      bindScopeParent(agent, key)
-      const fixture = join(workspace, '.dsh', 'skills', 'pstack-mode')
+      const fixture = join(workspace, '.dsh', 'skills', 'pstack')
       mkdirSync(fixture, { recursive: true })
-      writeFileSync(join(fixture, 'SKILL.md'), '---\nname: pstack-mode\ndescription: Same-name project fixture\n---\nThis is not the packaged entry.\n')
-      const filesystem = plugins.find(p => p.name === '@deepseek-ai/dsh-skill-filesystem')
-      await preset.ctx.plugin(require(filesystem.name), { ...filesystem.config, watch: false,
+      writeFileSync(join(fixture, 'SKILL.md'), '---\nname: pstack\ndescription: Same-name project fixture\n---\nThis is not the packaged entry.\n')
+      await ctx.plugin(require('@deepseek-ai/dsh-skill-filesystem'), { watch: false,
         dshHome: join(temp, 'dsh-home'), agentsHome: join(temp, 'agents-home'), bundledSkillDir: join(temp, 'empty') })
-      await preset.ctx.plugin(await import(pathToFileURL(consumerRequire.resolve(policy.name)).href), policy.config)
-      const lookup = { cwd: workspace, scope: agent }
+      await ctx.plugin(await import(pathToFileURL(consumerRequire.resolve('dk-dsh-helm/pstack')).href))
+      const lookup = { cwd: workspace }
       const candidates = await ctx.skills.list(lookup)
-      assert.deepEqual(candidates.map(s => s.name), ['pstack-mode'])
-      const skill = await ctx.skills.get('pstack-mode', lookup)
-      assert.equal(skill?.resourceBase?.path, join(installed, entry), 'the project fixture must not replace the packed router')
-      assert.deepEqual(skill.invocation, { modelInvocable: true, userInvocable: false })
+      assert.deepEqual(candidates.map(s => s.name).sort(), [...PSTACK_SKILL_NAMES].sort())
+      const skill = await ctx.skills.get('pstack', lookup)
+      assert.equal(skill?.resourceBase?.path, join(installed, entry), 'same-layer rank 0 keeps the packed router deterministic')
+      assert.deepEqual(skill.invocation, { modelInvocable: false, userInvocable: true })
       assert.match(skill.content, /\(adapter\.md\)/)
       assert.match(readFileSync(join(skill.resourceBase.path, 'adapter.md'), 'utf8'), /DSH/)
+
+      const arena = await ctx.skills.get('arena', lookup)
+      assert.deepEqual(arena.invocation, { modelInvocable: false, userInvocable: true })
+      assert.match(arena.content, /\.\.\/pstack\/adapter\.md/)
     } finally { await ctx.fiber.dispose() }
   })
 })

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { PSTACK_SKILL_NAMES } from '../index.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const skill = path.join(root, 'skills/pstack-mode');
+const skillsDir = path.join(root, 'skills');
+const skill = path.join(skillsDir, 'pstack');
 const read = (name) => readFileSync(path.join(skill, name), 'utf8');
 const words = (text) => text.trim().split(/\s+/).sort();
 
@@ -45,7 +47,7 @@ test('route from the real skill entry, adapter first, to every pinned playbook',
   assert.deepEqual(filesUnder('references/playbooks'), names);
 });
 
-test('all private reading is reachable local Markdown, not additional registered skills or executable assets', () => {
+test('all private reading under skills/pstack/references is reachable local Markdown without executable assets', () => {
   const docs = new Set(['SKILL.md', ...filesUnder('references')]);
   const visited = new Set();
   function visit(name) {
@@ -60,7 +62,6 @@ test('all private reading is reachable local Markdown, not additional registered
     for (const link of links(text)) {
       const [file, fragment] = link.split('#');
       const target = file ? path.posix.join(path.posix.dirname(name), file) : name;
-      // The host adapter has its own packaging test; it is not imported upstream content.
       if (target === 'adapter.md' && !fragment) continue;
       assert.ok(docs.has(target), `unresolved ${name} -> ${link}`);
       if (fragment) assert.ok(read(target).includes(`\n## ${fragment}\n`), `missing heading ${name} -> ${link}`);
@@ -71,11 +72,43 @@ test('all private reading is reachable local Markdown, not additional registered
   assert.deepEqual([...visited].sort(), [...docs].sort());
 });
 
-test('all upstream principle and helper names resolve to a local topic (including explicit limitations)', () => {
+test('all upstream principle and helper names resolve both to local topics and to standalone user-invocable /<skill> entries', () => {
   for (const [group, inventory] of [['principles', principles], ['helpers', helpers]]) {
     const names = filesUnder(`references/${group}`).flatMap((file) =>
       [...read(file).matchAll(/^## ([a-z][a-z-]*)$/gm)].map((match) => match[1]));
     assert.deepEqual(names.sort(), inventory);
+  }
+
+  const expectedStandalone = new Set([
+    'pstack',
+    'poteto-mode',
+    ...helpers.map((h) => (h === 'swarm' ? 'pstack-swarm' : h)),
+    ...principles.map((p) => `principle-${p}`),
+  ]);
+  assert.deepEqual([...PSTACK_SKILL_NAMES].sort(), [...expectedStandalone].sort());
+
+  const onDisk = readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  assert.deepEqual(onDisk, [...expectedStandalone].sort());
+
+  for (const slug of onDisk) {
+    const skillPath = path.join(skillsDir, slug, 'SKILL.md');
+    assert.ok(existsSync(skillPath), `missing ${skillPath}`);
+    const content = readFileSync(skillPath, 'utf8');
+    assert.match(content, new RegExp(`^---\\nname: ${slug}\\n`), `${slug} frontmatter name`);
+    assert.match(content, /\ndisable-model-invocation: true\n/, `${slug} must disable auto model invocation`);
+    assert.match(content, /\nuser-invocable: true\n/, `${slug} must be user-invocable`);
+    for (const link of links(content)) {
+      const [relFile, fragment] = link.split('#');
+      if (!relFile) continue;
+      const resolved = path.resolve(path.join(skillsDir, slug), relFile);
+      assert.ok(existsSync(resolved), `broken link in ${slug}/SKILL.md: ${link}`);
+      if (fragment) {
+        assert.ok(readFileSync(resolved, 'utf8').includes(`\n## ${fragment}\n`), `missing fragment in ${slug}/SKILL.md: ${link}`);
+      }
+    }
   }
 });
 

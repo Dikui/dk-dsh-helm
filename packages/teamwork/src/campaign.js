@@ -1512,9 +1512,23 @@ export function reduceEvent(state, event = {}, opts = {}) {
       next.evidence.history.push({ taskId: 'acceptance-check', at, evidence: receipt });
       next.evidence.history = next.evidence.history.slice(-EVIDENCE_HISTORY_LIMIT);
       next.gate.decision = 'retry';
-      if (next.status === 'verifying') next.audit.evidence = receipt;
-      const reason = `${event.stage}: acceptance exited ${check.exitCode}`;
-      outcome = { result: ok(), effects: pauseCampaign(next, at, 'ACCEPTANCE_FAILED', reason) };
+      if (next.status === 'verifying' || event.stage === 'pre-audit') {
+        next.audit.evidence = receipt;
+        const reason = `${event.stage}: acceptance exited ${check.exitCode}`;
+        outcome = { result: ok(), effects: pauseCampaign(next, at, 'ACCEPTANCE_FAILED', reason) };
+        break;
+      }
+      const detail = textOf(check.stderr || check.stdout, 1024);
+      const failureReason = `${event.stage}: acceptance exited ${check.exitCode}${detail ? ` — ${detail}` : ''}`;
+      const syntheticFailure = [{
+        id: `acceptance-r${next.rounds.current}`,
+        role: 'acceptance',
+        outcome: `exit-${check.exitCode}`,
+        failureReason,
+        failureIdentity: reasonDigest(`${check.exitCode}|${receipt.stderr}|${receipt.stdout}`),
+      }];
+      const nextRound = startNextRound(next, at, syntheticFailure, 'gate');
+      outcome = { result: ok({ retried: next.status === 'running' }), effects: nextRound.effects };
       break;
     }
     case 'audit-result':

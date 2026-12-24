@@ -9,7 +9,7 @@ test('classify idle collaboration but never wake on a terminal board, fresh team
 });
 test('timer is nonblocking, isolated per board, retries undelivered notices and deduplicates acknowledged alerts',async()=>{
   const b=seed(),b2={...seed(),rootId:'other'};let tick,cleared=0,unref=0,good=false;const notified=[];
-  const stop=startStallMonitor({list:()=>[b,b2],notify:async(id)=>{notified.push(id);return id!=='root'||good;},setTimer(fn,delay){assert.equal(delay,180000);tick=fn;return {unref(){unref++;}};},clearTimer(){cleared++;}});
+  const stop=startStallMonitor({list:()=>[b,b2],notify:async(id)=>{notified.push(id);return id!=='root'||good;},setTimer(fn,delay){assert.equal(delay,30000);tick=fn;return {unref(){unref++;}};},clearTimer(){cleared++;}});
   assert.equal(unref,1);assert.deepEqual(notified,[]);await tick();good=true;await tick();await tick();assert.deepEqual(notified,['root','other','root']);
   b.seq++;await tick();assert.equal(notified.length,4);stop();stop();await tick();assert.equal(cleared,1);assert.equal(notified.length,4);
 });

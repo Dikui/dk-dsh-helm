@@ -71,7 +71,7 @@ test('a clean consumer installs one Helm tarball', async t => {
     assert.equal(typeof modules[0].factory, 'function')
   })
   const runtime = process.env.DSH_TEST_RUNTIME
-  await t.test('DSH composes both modes and all command roles from the Helm layer alone', {
+  await t.test('DSH composes all four Host/skill entrypoints and internal command role presets with zero top-level Modes', {
     skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed DSH resolver manifest',
   }, () => {
     const { loadProfileDirectory, composeEntries } = createRequire(runtime)('@deepseek-ai/dsh-app-boot')
@@ -80,8 +80,11 @@ test('a clean consumer installs one Helm tarball', async t => {
     assert.deepEqual(profile.layers.map(l => [l.packageName, l.packageDir]), [[helm, installed]])
     const rows = composeEntries([profile.layers[0].patches, profile.patches], assert.fail)
     const presets = rows.filter(r => r.name === '@deepseek-ai/dsh-agent-preset')
-    assert.deepEqual(rows.filter(r => !presets.includes(r)).map(r => r.name).sort(), [helm, `${helm}/boost`, `${helm}/teamwork`])
-    const expected = { swarm: [], pstack: [[`${helm}/pstack`, undefined]] }
+    assert.deepEqual(
+      rows.filter(r => !presets.includes(r)).map(r => r.name).sort(),
+      [helm, `${helm}/boost`, `${helm}/pstack`, `${helm}/teamwork`],
+    )
+    const expected = {}
     for (const [mode, names] of Object.entries(roles)) {
       for (const role of names) expected[`dk-${mode}-${role}`] = [[`${helm}/${mode}/policy`, role]]
     }

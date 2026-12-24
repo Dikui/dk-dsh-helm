@@ -7,6 +7,11 @@
  * Preset-scope restrictions leave the preset's own tool rows visible; the guard
  * is the execution boundary, so a newly mounted global cannot widen the role.
  *
+ * Matching upstream Google Antigravity `/boost`, the reviewer role has read-only
+ * codebase exploration tools (`read`, `glob`, `grep`) alongside `boost_reveal`
+ * so it can inspect actual workspace files, callers, and edge cases while
+ * remaining strictly forbidden from mutating files or running shell commands.
+ *
  * The reviewer role also observes `tools/result` so the protocol can confirm
  * that the final model-facing content of a `boost_reveal` call really delivered
  * the worker report after post-execute policy. Installation is fail-closed: a
@@ -24,10 +29,10 @@ export const name = 'boost-role'
 export const inject = ['tools']
 
 /** Exact model-facing tools admitted to the worker preset. */
-export const WORKER_ALLOWED_TOOLS = Object.freeze(['read', 'glob', 'grep', 'edit', 'write', 'bash'])
+export const WORKER_ALLOWED_TOOLS = Object.freeze(['read', 'glob', 'grep', 'edit', 'write', 'bash', 'pwsh'])
 
-/** Exact model-facing tools admitted to the reviewer preset. */
-export const REVIEWER_ALLOWED_TOOLS = Object.freeze(['boost_reveal'])
+/** Exact model-facing tools admitted to the reviewer preset (read-only exploration + blind lock). */
+export const REVIEWER_ALLOWED_TOOLS = Object.freeze(['boost_reveal', 'read', 'glob', 'grep'])
 
 /** Reserved PTC transport name that `tools.restrict()` refuses to mask. */
 const RESERVED_TRANSPORT = 'run_code'

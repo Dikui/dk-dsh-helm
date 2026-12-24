@@ -25,7 +25,7 @@ export const name = 'teamwork-role'
 export const inject = ['tools']
 
 /** Exact model-facing tools admitted to the implementer preset. */
-export const IMPLEMENTER_ALLOWED_TOOLS = Object.freeze(['read', 'glob', 'grep', 'edit', 'write', 'bash'])
+export const IMPLEMENTER_ALLOWED_TOOLS = Object.freeze(['read', 'glob', 'grep', 'edit', 'write', 'bash', 'pwsh'])
 
 /** Exact model-facing tools admitted to read-only exploration. */
 export const EXPLORER_ALLOWED_TOOLS = Object.freeze(['read', 'glob', 'grep'])

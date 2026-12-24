@@ -136,8 +136,6 @@ test('reveal: keeps the callback armed after a successful reveal', () => {
   dispose()
 })
 
-// Regression: only a pure protocol call may treat its synchronous return as
-// delivery; a Host tool execution must present its exact execution token.
 test('reveal: a provided execution without a Host token fails closed', () => {
   const child = agentKey('token-required')
   let calls = 0
@@ -173,8 +171,6 @@ test('reveal: a provided execution without a Host token fails closed', () => {
   )
   assert.equal(calls, 0)
 
-  // Only omission of the execution argument itself keeps the synchronous
-  // pure-protocol behavior.
   assert.equal(revealPredecessor(child, 'verdict'), 'report')
   assert.equal(calls, 1)
   dispose()
@@ -218,6 +214,7 @@ test('reveal: defers delivery for an exact execution and only that result confir
   const dispose = armReveal(child, revealFn)
   const token = Symbol('token')
   const exec = { name: 'boost_reveal', agent: { id: child }, token }
+
   assert.equal(revealPredecessor(child, 'locked', exec), 'predecessor:locked')
   assert.deepEqual(options, [{ deferDelivery: true }])
 
@@ -237,7 +234,6 @@ test('reveal: defers delivery for an exact execution and only that result confir
   assert.equal(confirmations[0].isError, false)
   assert.deepEqual(confirmations[0].content, delivered.content)
 
-  // A duplicate observation of the same execution is not a second receipt.
   assert.equal(observeRevealResult(exec, delivered), false)
   assert.equal(confirmations.length, 1)
   dispose()
@@ -311,9 +307,9 @@ test('policy worker: denies every non-allowlisted global and guards the allowlis
   assert.match(guard({ name: 'read' }), /calling agent/i)
 })
 
-test('policy reviewer: registers only boost_reveal and serves the predecessor report', async () => {
+test('policy reviewer: admits read-only workspace exploration (read, glob, grep) plus boost_reveal, blocking all writes and shells', async () => {
   const child = agentKey('reviewer')
-  const { service, calls } = toolsService(['run_code', 'some_global'], {})
+  const { service, calls } = toolsService(['run_code', 'some_global', 'read', 'glob', 'grep', 'edit', 'write', 'bash'], {})
   const events = []
   apply(policyContext(service, events), { role: 'reviewer' })
   assert.deepEqual(events.map(event => event.name), ['tools/result'])
@@ -337,12 +333,15 @@ test('policy reviewer: registers only boost_reveal and serves the predecessor re
   assert.deepEqual(definition.output.render(null, report), [{ type: 'text', text: 'predecessor:looks good' }])
 
   const guard = calls.guard[0]
-  assert.equal(guard({ name: 'boost_reveal', agent: { id: child } }), undefined)
-  assert.match(guard({ name: 'read', agent: { id: child } }), /not allowed/i)
-  assert.match(guard({ name: 'run_code', agent: { id: child } }), /not allowed/i)
+  for (const allowedTool of ['boost_reveal', 'read', 'glob', 'grep']) {
+    assert.equal(guard({ name: allowedTool, agent: { id: child } }), undefined, allowedTool)
+  }
+  for (const blockedTool of ['edit', 'write', 'bash', 'pwsh', 'run_code', 'subagent']) {
+    assert.match(guard({ name: blockedTool, agent: { id: child } }), /not allowed/i, blockedTool)
+  }
   assert.match(guard({ name: 'boost_reveal' }), /calling agent/i)
-  assert.deepEqual(calls.restrict[0].deny, ['some_global'])
-  assert.deepEqual(REVIEWER_ALLOWED_TOOLS, ['boost_reveal'])
+  assert.deepEqual([...calls.restrict[0].deny].sort(), ['bash', 'edit', 'some_global', 'write'])
+  assert.deepEqual(REVIEWER_ALLOWED_TOOLS, ['boost_reveal', 'read', 'glob', 'grep'])
 
   await assert.rejects(
     definition.execute({ initialVerdict: '   ' }, { agent: { id: child } }),
@@ -489,7 +488,7 @@ test('policy: installation failures refuse to start and roll back partial instal
   assert.equal(restrictRolledBack, 1)
 })
 
-test('patch: declares the host command and both isolated role presets', () => {
+test('patch: declares the host command and both isolated role presets with read-only reviewer exploration', () => {
   const workerAt = patch.indexOf('preset-dk-boost-worker')
   const reviewerAt = patch.indexOf('preset-dk-boost-reviewer')
   assert.ok(workerAt > 0, 'worker preset row is present')
@@ -516,12 +515,14 @@ test('patch: declares the host command and both isolated role presets', () => {
   assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-agent-preset'/)
   assert.match(reviewer, /id:\s*dk-boost-reviewer/)
   assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-registry-native'/)
+  assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-fs'/)
+  assert.match(reviewer, /name:\s*'@deepseek-ai\/dsh-tool-fs-search'/)
   assert.match(reviewer, /name:\s*'dk-dsh-helm\/boost\/policy'/)
   assert.match(reviewer, /role:\s*reviewer/)
   assert.doesNotMatch(
     reviewer,
-    /dsh-tool-fs|dsh-tool-bash|dsh-tool-subagent|dsh-tool-web|dsh-tool-session|dsh-tool-goal|dsh-tool-skill|dsh-tool-ask-user|dsh-tool-todo/,
+    /dsh-tool-bash|dsh-tool-pwsh|dsh-tool-subagent|dsh-tool-web|dsh-tool-session|dsh-tool-goal|dsh-tool-skill|dsh-tool-ask-user|dsh-tool-todo/,
   )
   assert.doesNotMatch(reviewer, /predecessor report supplied in your prompt/)
-  assert.match(reviewer, /After\s+the call succeeds, use the predecessor worker report/)
+  assert.match(reviewer, /After\s+the call succeeds, compare your blind findings against the predecessor worker report/)
 })
