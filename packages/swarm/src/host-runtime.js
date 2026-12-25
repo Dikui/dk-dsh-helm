@@ -1,4 +1,5 @@
 import { diagnoseStall } from './board-clock.js';
+import { startChild } from '../../runtime/src/index.js';
 import { randomUUID } from 'node:crypto';
 import {
   HostError,
@@ -1219,26 +1220,14 @@ export class SwarmHost {
           contract: reserved.result.reservation.contract,
           cwd, workspaceMode,
         });
-        activation = await this.ctx.subagents.startActivation({
-          provider: 'spawn',
-          delivery: 'caller',
+        activation = await startChild(this.ctx, {
           parent: rootAgent,
-          prompt: [{ type: 'text', text: promptText }],
+          prompt: promptText,
           signal: controller.signal,
           childId: sessionId,
-          ...(modelRoute ? { agentOptions: { provider: modelRoute.provider, model: modelRoute.model } } : {}),
-          ...(cwd ? { cwd } : {}),
-          ...(typeof this.ctx.subagents.resolveMaxDepth === 'function'
-            ? { maxDepth: this.ctx.subagents.resolveMaxDepth() }
-            : {}),
+          modelRoute, cwd,
           label: `swarm:${cleanName}`,
         });
-        if (!activation || activation.childId !== sessionId) {
-          throw failure('SPAWN_FAILED', 'subagent returned an unexpected child id');
-        }
-        // Attach before any cancellation path can return: a disposed child may
-        // still reject its result, and that must not become unhandled.
-        if (typeof activation.result?.catch === 'function') activation.result.catch(() => {});
         if (guard.cancelled) throw this.cancelledAdd(guard);
         if (contract) controller.signal.throwIfAborted(); // A provider may return a child after cancellation.
       } catch (error) {

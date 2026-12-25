@@ -555,8 +555,10 @@ test('general plan contains survey, dual verification, and independent audit met
 
 test('plan role overrides and role filtering are supported', () => {
   const state = confirmedState();
-  const overridden = planCampaign(state, { roles: { implementer: 'custom:impl' } });
-  assert.equal(overridden.tasks.find(t => t.role === 'implementer').preset, 'custom:impl');
+  const overridden = planCampaign(state, { roles: { implementer: 'reviewer' } });
+  assert.equal(overridden.tasks.find(t => t.id === 'impl-r1').role, 'reviewer');
+  assert.equal(JSON.stringify(overridden).includes('preset'), false);
+  assert.throws(() => planCampaign(state, { roles: { implementer: { preset: 'dk-teamwork-implementer' } } }), /UNKNOWN_ROLE/u, 'plan overrides can no longer select an agent preset');
   const onlyReview = planCampaign(state, { roles: ['reviewer'] });
   assert.deepEqual(onlyReview.tasks.map(t => t.role), ['reviewer']);
 });

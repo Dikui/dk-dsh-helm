@@ -15,4 +15,5 @@
 
 1. **审阅草稿并人工确认冻结规格**：`skip` / `[skip-interview]` 只跳过访谈，**不跳过人工确认**。在同一根会话亲自输入草稿给出的整条 `/teamwork confirm <runId> <token>` 命令后才正式派工。
 2. **多轮自治执行与终局审计**：每轮执行者完成后由 Host 跑 `@check`，再交只读验证角色（`reviewer` / `challenger` / `forensic-auditor`）独立审查；若有未决 `ISSUE` 或 `VERDICT|fail`（以及 `Victory Auditor` 第 1 次打回），Host 自动启动下一轮并把 `buildRetryBrief` 注入新执行者，无需人工每轮手动 `resume`。若连续出现完全相同的失败签名，状态机自动触发 `OSCILLATION` 熔断暂停。
-3. **随时查看与接管**：用 `/teamwork status` 查看进度，`/teamwork dossier` 导出完整交接卷宗，`/teamwork pause` / `resume` / `cancel` 暂停、恢复或终止。
+3. **角色与权限**：不安装任何 DSH preset。Host 启动时经共享运行时注册 `teamwork` 工作流的 `implementer` / `explorer` / `reviewer` / `auditor` 四个角色，每个子代理都是普通子会话，由角色工具白名单与 persona 约束（执行者可读写与前台 shell；探索者、验证者、审计者只读、无 shell）；属于工具策略边界，不是 OS 沙箱。旧存档中的 `dk-teamwork-*` preset 字段在读取时被忽略。
+4. **随时查看与接管**：用 `/teamwork status` 查看进度，`/teamwork dossier` 导出完整交接卷宗，`/teamwork pause` / `resume` / `cancel` 暂停、恢复或终止。

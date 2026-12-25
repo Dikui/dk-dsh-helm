@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { workdirMatches } from './campaign.js'
 import { runTeamworkChild } from './host-child.js'
+import { roleId } from '../../runtime/src/index.js'
 import { collectTeamworkEvidence } from './host-evidence.js'
 import {
   buildEvidencePackage,
@@ -11,7 +11,6 @@ import {
   normalizeRole,
   parseAuditReport,
   parseRoleVerdict,
-  presetForRole,
 } from './host-text.js'
 
 // A fresh writer has no previous-round conversation. Provide the durable blockers first.
@@ -58,7 +57,7 @@ function taskDone(status) {
 
 /** @param {object} task */
 function taskRole(task) {
-  return normalizeRole(task?.role ?? task?.preset) ?? 'explorer'
+  return normalizeRole(task?.role) ?? 'explorer'
 }
 
 /**
@@ -78,7 +77,7 @@ export async function executeCampaign({ ctx, handle, agent, cwd, signal, runId, 
   if (ctx.subagents.rootOf(agent) !== agent) throw new Error('Start /teamwork from a root session.')
   const hasShell = parentToolAvailable(ctx, 'bash', agent) || parentToolAvailable(ctx, 'pwsh', agent)
   if (!hasShell || !parentToolAvailable(ctx, 'read', agent)) {
-    throw new Error('The parent preset must allow the native bash (or pwsh) and read tools for the acceptance check and evidence sampling.')
+    throw new Error('The parent session must allow the native bash (or pwsh) and read tools for the acceptance check and evidence sampling.')
   }
 
   const plan = await handle.plan()
@@ -164,9 +163,8 @@ export async function executeCampaign({ ctx, handle, agent, cwd, signal, runId, 
     if (!task || taskDone(task.status)) return { skipped: true }
 
     const role = taskRole(task)
-    const preset = task.preset || presetForRole(role) || 'dk-teamwork-implementer'
     const syntheticAudit = Boolean(task.syntheticAudit)
-    const childId = randomUUID()
+    const childId = roleId('teamwork')
     const startedAt = Date.now()
     if (!syntheticAudit) {
       const started = await reduce({
@@ -207,7 +205,7 @@ export async function executeCampaign({ ctx, handle, agent, cwd, signal, runId, 
     const taskSignal = AbortSignal.any([signal, timeout])
     let text
     try {
-      text = await runTeamworkChild(ctx, { role: task.role, preset, parent: agent, cwd, prompt, signal: taskSignal, childId })
+      text = await runTeamworkChild(ctx, { role, parent: agent, cwd, prompt, signal: taskSignal, childId })
     } catch (error) {
       if (signal.aborted) throw abortReason(control)
       const reason = timeout.aborted
@@ -452,7 +450,6 @@ export async function executeCampaign({ ctx, handle, agent, cwd, signal, runId, 
           auditors = [{
             id: `audit-r${handle.state.rounds?.current ?? 1}`,
             role: meta.role || 'victory-auditor',
-            preset: meta.preset || 'dk-teamwork-auditor',
             prompt: '',
             deps: planTasks().map(task => task.id),
             writeScope: [],

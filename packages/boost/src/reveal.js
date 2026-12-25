@@ -1,17 +1,15 @@
 /**
- * Private reveal handoff between the `/boost` host entrypoint and the reviewer
- * role plugin.
+ * Private reveal handoff for `/boost`: the reveal callback armed under one
+ * reviewer child id, plus the `boost_reveal` tool and its `tools/result`
+ * delivery confirmation, installed by the shared role runtime's reviewer setup.
  *
- * The entrypoint reserves the reviewer child id with `startActivation`, arms the
- * reveal callback under that exact id, and disarms it when the run settles. The
- * role plugin can reach this module only through the same process/package
- * instance, and the tool looks the callback up by the calling agent id — never by
- * a model-supplied id. The callback itself owns one-shot and closed-run policy,
+ * The tool looks the callback up by the calling agent id — never by a
+ * model-supplied id. The callback itself owns one-shot and closed-run policy,
  * so a successful call is deliberately not removed here.
  *
  * Locking the verdict and delivering the report are distinct. When the tool
  * runs, the callback defers delivery and this module records the execution token
- * of that exact call. The reviewer preset observes `tools/result` and routes
+ * of that exact call. The reviewer role observes `tools/result` and routes
  * the final model-facing result back here; only that event, for that token and
  * caller, confirms delivery. Late, foreign, or duplicate events cannot.
  */
@@ -176,5 +174,77 @@ export function observeRevealResult(exec, result) {
     }) === true
   } catch {
     return false
+  }
+}
+
+/**
+ * Define the reviewer-only reveal tool.
+ * @returns {object} plain tool definition accepted by `ctx.tools.register`.
+ */
+export function createRevealTool() {
+  return {
+    name: 'boost_reveal',
+    description:
+      'Reveal your initial verdict to the Boost orchestrator. Call exactly once, before writing your final report. ' +
+      'The first accepted verdict is locked; the tool returns the predecessor worker report.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        initialVerdict: {
+          type: 'string',
+          description: 'Your initial verdict text. Must be non-empty; the first accepted verdict is locked.',
+        },
+      },
+      required: ['initialVerdict'],
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const agentId = exec?.agent?.id
+      if (typeof agentId !== 'string' || agentId.length === 0) {
+        throw new BoostRevealError('REVEAL_CALLER_REQUIRED', 'boost_reveal requires a calling agent')
+      }
+      const initialVerdict = args !== null && typeof args === 'object' ? args.initialVerdict : undefined
+      return revealPredecessor(agentId, initialVerdict, exec)
+    },
+  }
+}
+
+/**
+ * Reviewer role setup run inside the child's private scope: register the reveal
+ * tool and observe `tools/result` to confirm delivery of the worker report.
+ * Fail-closed: any failed step throws so the role never starts with an
+ * unconfirmable reveal. The runtime owns scope rollback.
+ * @param {object} local - the child's private Cordis context.
+ */
+export function setupReveal(local) {
+  const tools = local?.tools
+  if (tools === null || typeof tools !== 'object' || typeof tools.register !== 'function') {
+    throw new Error('boost: tools.register() is required to install boost_reveal')
+  }
+  if (typeof local.on !== 'function') {
+    throw new Error('boost: the runtime does not expose the tools/result event required to confirm delivery')
+  }
+  try {
+    const registered = tools.register(createRevealTool())
+    if (registered === undefined || registered === null) {
+      throw new Error('the runtime did not retain the boost_reveal tool registration')
+    }
+  } catch (cause) {
+    throw new Error(`boost: could not register boost_reveal (${cause instanceof Error ? cause.message : String(cause)})`, { cause })
+  }
+  try {
+    const observing = local.on('tools/result', (exec, result) => {
+      observeRevealResult(exec, result)
+    })
+    if (observing === undefined || observing === null) {
+      throw new Error('the runtime did not retain the tools/result delivery observer')
+    }
+  } catch (cause) {
+    throw new Error(`boost: could not observe tools/result to confirm boost_reveal delivery (${cause instanceof Error ? cause.message : String(cause)})`, { cause })
   }
 }

@@ -28,6 +28,7 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
   const logs = [];
   const parent = { id: 'root-host-runtime', session: { append: (...args) => logs.push(args) } };
   const activations = [], bashCalls = [], prompts = new Map();
+  const { createScope } = require('@deepseek-ai/dsh-scope');
   let expected = null;
   let retryScenario = false;
   let reviewerCalls = 0;
@@ -42,11 +43,18 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
     rootOf: agent => agent,
     resolveMaxDepth: () => 2,
     async startActivation(spec) {
+      const agent = { id: spec.childId };
+      const scope = createScope(ctx, agent);
+      agent.ctx = scope.ctx;
+      await ctx.serial('agent/created', { agent });
+      if (spec.label !== 'Teamwork implementer') assert.equal(ctx.tools.get('bash', agent), undefined);
       assert.equal(spec.parent, parent);
       assert.equal(spec.provider, 'spawn');
       assert.equal(spec.delivery, 'caller');
       assert.equal(spec.cwd, workspace);
-      const role = spec.agentPreset.replace(/^dk-teamwork-/u, '');
+      assert.equal(spec.agentPreset, undefined, 'teamwork children are plain subagents, not agent presets');
+      const role = spec.label.replace(/^Teamwork /u, '');
+      assert.ok(['implementer', 'reviewer', 'explorer', 'auditor'].includes(role), spec.label);
       const prompt = spec.prompt[0].text;
       activations.push(role);
       prompts.set(role, prompt);
@@ -67,7 +75,7 @@ test('installed DSH runtime: /teamwork skip → inert wrong confirm → confirme
       } else {
         text = 'Read work.txt and the recorded receipt.\nVERDICT|pass|no issues';
       }
-      return { childId: spec.childId, dispose: async () => {},
+      return { childId: spec.childId, dispose: () => scope.dispose(),
         result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text }] }) };
     },
   });

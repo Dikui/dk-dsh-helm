@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Pstack Skill",
-    "description": "Invoke /pstack in any session to load outcome-driven engineering playbooks on demand without switching DSH Mode or polluting ordinary prompts."
+    "title": "Pstack Command",
+    "description": "Invoke /pstack <skill> <task> or /pstack auto <task> in any session to route a task through bundled Pstack playbooks without switching DSH Mode or polluting ordinary prompts."
   }
 }

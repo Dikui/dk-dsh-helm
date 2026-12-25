@@ -1,15 +1,16 @@
-import { randomUUID } from 'node:crypto'
+import { normalizeRole } from './host-text.js'
+import { roleId, runRole } from '../../runtime/src/index.js'
 
 /**
- * Spawn one fresh teamwork child with its role preset.
+ * Spawn one fresh teamwork child as a plain subagent (no agent preset).
  *
- * The child id is the durable session
- * id, so campaign role-started/result identity checks stay meaningful.
+ * The shared runtime's `runRole` attaches the role's tool allowlist and persona
+ * to the child; the child id is the durable session id, so campaign
+ * role-started/result identity checks stay meaningful.
  *
  * @param {object} ctx - plugin context.
  * @param {object} options
- * @param {string} options.role - campaign role.
- * @param {string} options.preset - agent preset id (dk-teamwork-*).
+ * @param {string} options.role - campaign role; normalized to one of the four Teamwork roles.
  * @param {object} options.parent - root agent starting the command.
  * @param {string} options.cwd
  * @param {string} options.prompt
@@ -17,37 +18,20 @@ import { randomUUID } from 'node:crypto'
  * @param {string} [options.childId] - pre-generated session id recorded by the campaign.
  * @returns {Promise<string>} child's final text.
  */
-export async function runTeamworkChild(ctx, { role, preset, parent, cwd, prompt, signal, childId }) {
+export async function runTeamworkChild(ctx, { role, parent, cwd, prompt, signal, childId }) {
   signal.throwIfAborted()
-  const id = childId ?? randomUUID()
-  const handle = await ctx.subagents.startActivation({
-    provider: 'spawn',
-    delivery: 'caller',
+  const normalized = normalizeRole(role)
+  if (normalized === undefined) throw new Error(`Unknown teamwork role: ${String(role)}`)
+  return runRole(ctx, {
+    workflow: 'teamwork',
+    // The shared runtime registers roles by workflow key (spec-miner and
+    // e2e-orchestrator are explorer; challenger and forensic-auditor are
+    // reviewer; the victory auditor is auditor).
+    role: normalized,
     parent,
     cwd,
+    prompt,
     signal,
-    childId: id,
-    maxDepth: ctx.subagents.resolveMaxDepth(),
-    label: `Teamwork ${role}`,
-    agentPreset: preset,
-    prompt: [{ type: 'text', text: prompt }],
+    childId: childId ?? roleId('teamwork'),
   })
-  let disposal
-  const stop = () => {
-    disposal ??= Promise.resolve().then(() => handle.dispose())
-    disposal.catch(() => {})
-  }
-  signal.addEventListener('abort', stop, { once: true })
-  if (signal.aborted) stop()
-  try {
-    const result = await handle.result
-    signal.throwIfAborted()
-    if (result.stopReason !== 'completed') {
-      throw new Error(`${role} stopped (${result.stopReason})${result.diagnostic ? `: ${result.diagnostic}` : ''}`)
-    }
-    return result.output.filter(block => block.type === 'text').map(block => block.text).join('\n')
-  } finally {
-    signal.removeEventListener('abort', stop)
-    if (disposal) await disposal
-  }
 }

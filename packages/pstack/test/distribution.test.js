@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { PSTACK_SKILL_NAMES } from '../index.js'
+import { PSTACK_PLAYBOOK_NAMES as pstackPlaybooks, PSTACK_SKILL_NAMES, PSTACK_TARGET_NAMES } from '../index.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const pstack = 'packages/pstack'
 
-test('the Helm tarball ships Pstack and all 60 upstream poteto/pstack skills as explicit user-invocable skills, without a Mode preset', async t => {
+test('the Helm tarball ships the /pstack command entry and 60 internal skill documents, without a Mode preset', async t => {
   const parent = realpathSync(tmpdir())
   const temp = realpathSync(mkdtempSync(join(parent, 'pstack-dist-')))
   t.after(() => {
@@ -58,7 +58,7 @@ test('the Helm tarball ships Pstack and all 60 upstream poteto/pstack skills as 
   assert.ok(Array.isArray(manifest.dsh.bundle.patch) && manifest.dsh.bundle.patch.includes(patch), `missing Pstack patch: ${patch}`)
 
   const runtime = process.env.DSH_TEST_RUNTIME
-  await t.test('installed DSH discovers and reads packed /pstack and upstream /<skill> entries from a separate consumer workspace', {
+  await t.test('installed DSH exposes no Pstack skill and routes only through the packed /pstack command from a separate consumer workspace', {
     skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest',
   }, async () => {
     const require = createRequire(runtime)
@@ -73,6 +73,7 @@ test('the Helm tarball ships Pstack and all 60 upstream poteto/pstack skills as 
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(runtime).href
     try {
+      await ctx.plugin(require('@deepseek-ai/dsh-commands').CommandRuntime)
       await ctx.plugin(require('@deepseek-ai/dsh-skill').default)
       const fixture = join(workspace, '.dsh', 'skills', 'pstack')
       mkdirSync(fixture, { recursive: true })
@@ -80,18 +81,41 @@ test('the Helm tarball ships Pstack and all 60 upstream poteto/pstack skills as 
       await ctx.plugin(require('@deepseek-ai/dsh-skill-filesystem'), { watch: false,
         dshHome: join(temp, 'dsh-home'), agentsHome: join(temp, 'agents-home'), bundledSkillDir: join(temp, 'empty') })
       await ctx.plugin(await import(pathToFileURL(consumerRequire.resolve('dk-dsh-helm/pstack')).href))
-      const lookup = { cwd: workspace }
+      const agent = {
+        id: 'consumer-agent',
+        session: { header: {}, seq: 0, surface: { nodes: [] }, eventAt: () => undefined, append() {} },
+        options: {},
+        followup() {},
+      }
+      const lookup = { cwd: workspace, scope: agent }
       const candidates = await ctx.skills.list(lookup)
-      assert.deepEqual(candidates.map(s => s.name).sort(), [...PSTACK_SKILL_NAMES].sort())
-      const skill = await ctx.skills.get('pstack', lookup)
-      assert.equal(skill?.resourceBase?.path, join(installed, entry), 'same-layer rank 0 keeps the packed router deterministic')
-      assert.deepEqual(skill.invocation, { modelInvocable: false, userInvocable: true })
-      assert.match(skill.content, /\(adapter\.md\)/)
-      assert.match(readFileSync(join(skill.resourceBase.path, 'adapter.md'), 'utf8'), /DSH/)
+      assert.deepEqual(candidates.map(s => s.name).sort(), [], 'the bundle registers no Pstack skill')
+      for (const name of ['pstack', 'arena', 'poteto-mode', 'setup-pstack', 'principle-prove-it-works']) {
+        assert.equal(await ctx.skills.get(name, lookup), undefined, `${name} must not resolve as a standalone skill`)
+      }
+      const commands = ctx.commands.list(agent).map(c => c.name)
+      assert.deepEqual(commands.filter(name => PSTACK_SKILL_NAMES.has(name) || name === 'pstack'), ['pstack'])
 
-      const arena = await ctx.skills.get('arena', lookup)
-      assert.deepEqual(arena.invocation, { modelInvocable: false, userInvocable: true })
-      assert.match(arena.content, /\.\.\/pstack\/adapter\.md/)
+      const queued = []
+      agent.followup = message => queued.push(message)
+      const ran = await ctx.commands.execute(agent, '/pstack arena compare these two candidates', [], new AbortController().signal)
+      assert.equal(ran?.result.kind, 'success')
+      assert.equal(queued.length, 1)
+      assert.deepEqual(queued[0].source, { kind: 'skill-invocation', name: 'pstack', form: 'instructions' })
+      assert.match(queued[0].content[0].text, /<skill_content name="arena">/)
+      assert.match(queued[0].content[0].text, /compare these two candidates/)
+      assert.match(queued[0].content[0].text, /\.\.\/pstack\/adapter\.md/)
+
+      const auto = await ctx.commands.execute(agent, '/pstack auto diagnose the latency', [], new AbortController().signal)
+      assert.equal(auto?.result.kind, 'success')
+      assert.equal(queued.length, 2)
+      assert.match(queued[1].content[0].text, /<skill_content name="pstack">/)
+      assert.match(queued[1].content[0].text, /## Pick a playbook/)
+      for (const name of pstackPlaybooks) {
+        assert.match(queued[1].content[0].text, new RegExp(`references/playbooks/${name}\\.md`), name)
+      }
+      assert.equal((await ctx.commands.execute(agent, '/arena do the work', [], new AbortController().signal)), undefined)
+      assert.equal((await ctx.commands.execute(agent, '/poteto-mode do the work', [], new AbortController().signal)), undefined)
     } finally { await ctx.fiber.dispose() }
   })
 })

@@ -28,16 +28,6 @@ export const STATUSES = Object.freeze([
 export const TERMINAL_STATUSES = Object.freeze(['done', 'failed', 'cancelled']);
 export const ACTIVE_STATUSES = Object.freeze(['running', 'verifying', 'paused']);
 export const MODES = Object.freeze(['swe-light', 'general']);
-export const ROLE_PRESETS = Object.freeze({
-  implementer: 'dk-teamwork-implementer',
-  explorer: 'dk-teamwork-explorer',
-  'spec-miner': 'dk-teamwork-explorer',
-  'e2e-orchestrator': 'dk-teamwork-explorer',
-  reviewer: 'dk-teamwork-reviewer',
-  challenger: 'dk-teamwork-reviewer',
-  'forensic-auditor': 'dk-teamwork-reviewer',
-  'victory-auditor': 'dk-teamwork-auditor',
-});
 export const ISSUE_SEVERITIES = Object.freeze([
   'low', 'medium', 'high', 'critical', 'blocker', 'integrity',
 ]);
@@ -206,10 +196,23 @@ function emptyPlan(route, policy) {
   };
 }
 
+/**
+ * Stored campaigns predate the removal of the dk-teamwork-* agent presets.
+ * Drop the obsolete preset fields; the runner now derives the tool boundary
+ * from the role alone, so a saved plan can never re-select a removed preset.
+ */
+function withoutPreset(state) {
+  if (!state?.plan) return state;
+  const strip = ({ preset, ...fields }) => fields;
+  const plan = { ...state.plan };
+  if (plan.tasks) plan.tasks = plan.tasks.map(strip);
+  if (plan.audit) plan.audit = strip(plan.audit);
+  return { ...state, plan };
+}
+
 function auditMeta() {
   return {
     role: 'victory-auditor',
-    preset: ROLE_PRESETS['victory-auditor'],
     independent: true,
     freshContext: true,
     maxAttempts: 2,
@@ -305,13 +308,12 @@ function e2ePrompt(state) {
 }
 
 function taskRecord({
-  id, role, preset, phase, deps = [], writeScope = [], prompt,
+  id, role, phase, deps = [], writeScope = [], prompt,
   status = deps.length ? 'pending' : 'dispatched', gate = true, route,
 }) {
   return {
     id,
     role,
-    preset: preset || ROLE_PRESETS[role] || ROLE_PRESETS.reviewer,
     phase,
     deps: [...deps],
     writeScope: [...writeScope],
@@ -342,12 +344,12 @@ function makePlan(state, round) {
     const implId = `impl-r${round}`;
     const reviewId = `review-r${round}`;
     tasks.push(taskRecord({
-      id: implId, role: 'implementer', preset: ROLE_PRESETS.implementer,
+      id: implId, role: 'implementer',
       phase: 'implement', deps: [], writeScope: ['workspace'],
       prompt: implementerPrompt(state), route,
     }));
     tasks.push(taskRecord({
-      id: reviewId, role: 'reviewer', preset: ROLE_PRESETS.reviewer,
+      id: reviewId, role: 'reviewer',
       phase: 'verify', deps: [implId], writeScope: [],
       prompt: reviewPrompt(state, 'reviewer'), route,
     }));
@@ -358,18 +360,18 @@ function makePlan(state, round) {
     } else {
       for (let i = 1; i <= 3; i++) {
         tasks.push(taskRecord({
-          id: `explore-${i}`, role: 'explorer', preset: ROLE_PRESETS.explorer,
+          id: `explore-${i}`, role: 'explorer',
           phase: 'survey', deps: [], writeScope: [],
           prompt: surveyPrompt(state, 'explorer', `repository area ${i}`), route,
         }));
       }
       tasks.push(taskRecord({
-        id: 'spec-miner', role: 'spec-miner', preset: ROLE_PRESETS.explorer,
+        id: 'spec-miner', role: 'spec-miner',
         phase: 'survey', deps: ['explore-1', 'explore-2', 'explore-3'], writeScope: [],
         prompt: surveyPrompt(state, 'spec-miner', 'extract constraints and acceptance obligations'), route,
       }));
       tasks.push(taskRecord({
-        id: 'e2e-1', role: 'e2e-orchestrator', preset: ROLE_PRESETS.explorer,
+        id: 'e2e-1', role: 'e2e-orchestrator',
         phase: 'e2e', deps: ['explore-1', 'explore-2', 'explore-3'], writeScope: ['e2e'],
         prompt: e2ePrompt(state), route,
       }));
@@ -377,7 +379,7 @@ function makePlan(state, round) {
     const surveyIds = tasks.filter(t => t.phase === 'survey' || t.phase === 'e2e').map(t => t.id);
     const implId = `impl-r${round}`;
     tasks.push(taskRecord({
-      id: implId, role: 'implementer', preset: ROLE_PRESETS.implementer,
+      id: implId, role: 'implementer',
       phase: 'implement', deps: surveyIds, writeScope: ['workspace'],
       prompt: implementerPrompt(state), route,
     }));
@@ -391,7 +393,7 @@ function makePlan(state, round) {
     ];
     for (const v of verifiers) {
       tasks.push(taskRecord({
-        id: v.id, role: v.role, preset: ROLE_PRESETS[v.role] || ROLE_PRESETS.reviewer,
+        id: v.id, role: v.role,
         phase: 'verify', deps: [implId], writeScope: [],
         prompt: reviewPrompt(state, v.role), route,
       }));
@@ -1732,19 +1734,33 @@ export function planCampaign(state, opts = {}) {
     : null;
   let plan = base ? clone(base) : makePlan(state, Math.max(1, state?.rounds?.current || 1));
 
+  // Role overrides may only retarget a role inside the plan's role set, never
+  // select an agent preset: every child is a plain subagent whose tool
+  // boundary comes from its role.
+  const knownRoles = new Set(plan.tasks.map(t => t.role));
+  const roleExists = role => knownRoles.has(role);
   if (Array.isArray(opts.roles)) {
+    for (const role of opts.roles) {
+      if (typeof role === 'string' && !roleExists(role)) {
+        throw new Error(`UNKNOWN_ROLE: ${role}`);
+      }
+    }
     const wanted = new Set(opts.roles.map(r => String(r)));
     plan.tasks = plan.tasks.filter(t => wanted.has(t.role));
   } else if (opts.roles && typeof opts.roles === 'object') {
     for (const task of plan.tasks) {
       const override = opts.roles[task.role];
-      if (typeof override === 'string' && override) task.preset = override;
-      else if (override && typeof override === 'object' && typeof override.preset === 'string') {
-        task.preset = override.preset;
-      }
+      const presetAttempt = override && typeof override === 'object' && 'preset' in override;
+      if (presetAttempt) throw new Error('UNKNOWN_ROLE: agent presets are no longer supported');
+      const target = typeof override === 'string'
+        ? override
+        : (override && typeof override === 'object' && typeof override.role === 'string' ? override.role : null);
+      if (target === null || target === '') continue;
+      if (!roleExists(target)) throw new Error(`UNKNOWN_ROLE: ${target}`);
+      task.role = target;
     }
   }
-  plan.token = hashToken('plan', plan.tasks.map(t => [t.id, t.role, t.preset, t.deps, t.status]));
+  plan.token = hashToken('plan', plan.tasks.map(t => [t.id, t.role, t.deps, t.status]));
   return plan;
 }
 
@@ -1830,13 +1846,16 @@ function staleHandleResult(current, handle) {
   return null;
 }
 
-function makeHandle(store, key, state, defaults = {}) {
+function makeHandle(store, key, rawState, defaults = {}) {
+  // Legacy saved campaigns may still carry dk-teamwork-* preset ids; strip
+  // them before the runner or command layer ever sees the state.
+  const state = withoutPreset(rawState);
   const handle = {
     key,
     state,
     async refresh() {
       const fresh = await store.get(key);
-      if (fresh) handle.state = fresh;
+      if (fresh) handle.state = withoutPreset(fresh);
       return handle.state;
     },
     async persist() {
@@ -1853,21 +1872,21 @@ function makeHandle(store, key, state, defaults = {}) {
       const out = await store.transact(key, current => {
         const stale = staleHandleResult(current, handle);
         if (stale) return stale;
-        const base = current || handle.state;
+        const base = withoutPreset(current || handle.state);
         reduced = reduceEvent(base, event, {
           now: eventOpts.now ?? defaults.now ?? Date.now(),
         });
         return {
-          state: reduced.state,
+          state: withoutPreset(reduced.state),
           result: { ...reduced.result, effects: reduced.effects },
         };
       });
       // The store commits before resolving; refresh only after the commit, and
       // never mutate the handle from inside the transaction callback.
       const fresh = await store.get(key);
-      if (fresh) handle.state = fresh;
+      if (fresh) handle.state = withoutPreset(fresh);
       return {
-        state: fresh || reduced?.state || handle.state,
+        state: fresh ? handle.state : reduced?.state || handle.state,
         result: out,
         effects: out?.effects || [],
       };
@@ -1885,8 +1904,8 @@ function makeHandle(store, key, state, defaults = {}) {
       const out = await store.transact(key, current => {
         const stale = staleHandleResult(current, handle);
         if (stale) return stale;
-        const applied = acquireLease(current || handle.state, opts);
-        return { state: applied.state, result: applied.result };
+        const applied = acquireLease(withoutPreset(current || handle.state), opts);
+        return { state: withoutPreset(applied.state), result: applied.result };
       });
       await handle.refresh();
       return { state: handle.state, result: out };
@@ -1895,8 +1914,8 @@ function makeHandle(store, key, state, defaults = {}) {
       const out = await store.transact(key, current => {
         const stale = staleHandleResult(current, handle);
         if (stale) return stale;
-        const applied = releaseLease(current || handle.state, opts);
-        return { state: applied.state, result: applied.result };
+        const applied = releaseLease(withoutPreset(current || handle.state), opts);
+        return { state: withoutPreset(applied.state), result: applied.result };
       });
       await handle.refresh();
       return { state: handle.state, result: out };

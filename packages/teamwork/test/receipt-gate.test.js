@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { createCampaign } from '../src/campaign.js';
 import { buildRetryBrief, executeCampaign } from '../src/host-runner.js';
 import { createMemoryStore } from './support/memory-store.js';
+import { roleFixture } from '../../../test/role-fixture.js';
+import { installRoles } from '../../runtime/src/index.js';
+import { ROLES } from '../index.js';
 
 test('fresh writer gets bounded issue evidence and the previous rejection on retry', () => {
   const brief = buildRetryBrief({
@@ -44,6 +47,8 @@ async function exercise(codes) {
     fs: { resolve: async p => p },
     tools: {
       get: () => ({}),
+      guard: () => () => {},
+      restrict: () => () => {},
       executable: () => true,
       async execute({ calls: [call] }) {
         assert.equal(call.name, 'bash');
@@ -68,16 +73,22 @@ async function exercise(codes) {
       rootOf: a => a,
       resolveMaxDepth: () => 1,
       async startActivation(spec) {
-        used.push(spec.agentPreset);
+        await fixture(spec);
+        assert.equal(spec.agentPreset, undefined, 'no agent preset on teamwork children');
+        const role = spec.label.replace(/^Teamwork /u, '');
+        used.push(role);
         prompts.push(spec.prompt[0].text);
         return {
+          childId: spec.childId,
           result: Promise.resolve({
             stopReason: 'completed',
             output: [{
               type: 'text',
-              text: spec.agentPreset.endsWith('auditor')
+              text: role === 'auditor'
                 ? 'VERDICT|pass|ok\nPHASE A|pass\nPHASE B|pass\nPHASE C|pass'
-                : 'VERDICT|pass|ok',
+                : role === 'implementer'
+                  ? 'CHANGED: fixed\nVERIFY: host check\nOPEN: none'
+                  : 'VERDICT|pass|ok',
             }],
           }),
           dispose: () => {},
@@ -85,10 +96,13 @@ async function exercise(codes) {
       },
     },
   };
+  const fixture = roleFixture(ctx);
+  installRoles(ctx, 'teamwork', ROLES);
   const result = await executeCampaign({ ctx, handle, agent: { id: 'root' }, cwd: handle.state.cwd, signal: new AbortController().signal, runId: handle.state.runId });
   return {
     result,
     state: handle.state,
+    warnings: result.warnings,
     used,
     prompts,
     async resume() {
@@ -100,21 +114,21 @@ async function exercise(codes) {
 }
 
 test('post-write @check failure automatically retries the implementer with stderr in the retry brief and completes when fixed', async () => {
-  const { state, used, prompts } = await exercise([1, 0, 0]);
-  assert.equal(state.status, 'done');
+  const { state, used, prompts, warnings } = await exercise([1, 0, 0]);
+  assert.equal(state.status, 'done', JSON.stringify(warnings));
   assert.deepEqual(used, [
-    'dk-teamwork-implementer',
-    'dk-teamwork-implementer',
-    'dk-teamwork-reviewer',
-    'dk-teamwork-auditor',
+    'implementer',
+    'implementer',
+    'reviewer',
+    'auditor',
   ]);
   assert.match(prompts[1], /acceptance-r1: post-implementation: acceptance exited 1 — clamp\(-1\) returned -1/);
 });
 
 test('repeated identical post-write @check failure trips oscillation guard and never reaches reviewer or victory audit', async () => {
   const { state, used } = await exercise([1, 1]);
-  assert.ok(!used.includes('dk-teamwork-auditor'), 'failure must stop before victory audit');
-  assert.ok(!used.includes('dk-teamwork-reviewer'), 'failed check skips reviewer and pauses on oscillation');
+  assert.ok(!used.includes('auditor'), 'failure must stop before victory audit');
+  assert.ok(!used.includes('reviewer'), 'failed check skips reviewer and pauses on oscillation');
   assert.equal(state.status, 'paused');
   assert.equal(state.failure?.code, 'OSCILLATION');
   assert.equal(state.evidence.latest.exitCode, 1);

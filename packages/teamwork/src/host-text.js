@@ -326,6 +326,7 @@ export function normalizeRole(role) {
     case 'worker':
       return 'implementer'
     case 'explorer':
+    case 'e2e-orchestrator':
     case 'spec-miner':
     case 'spec_miner':
     case 'surveyor':
@@ -342,17 +343,6 @@ export function normalizeRole(role) {
     default:
       return undefined
   }
-}
-
-export function presetForRole(role) {
-  const normalized = normalizeRole(role)
-  if (normalized === undefined) return undefined
-  return {
-    implementer: 'dk-teamwork-implementer',
-    explorer: 'dk-teamwork-explorer',
-    reviewer: 'dk-teamwork-reviewer',
-    auditor: 'dk-teamwork-auditor',
-  }[normalized]
 }
 
 export function isWriter(role) {

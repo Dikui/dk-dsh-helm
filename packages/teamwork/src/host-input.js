@@ -45,7 +45,7 @@ Existing run
 
 Limits: one active teamwork run per workspace; one main acceptance process
 (this host); no browser, profile, push, or nested delegation; children use
-their own fresh sessions and role presets. Implementer writes are scoped by
+their own fresh sessions with role-scoped tools. Implementer writes are scoped by
 tool policy and prompt to the workspace; this is not an OS jail. Reviewers and
 auditors have no write or shell tool.`
 

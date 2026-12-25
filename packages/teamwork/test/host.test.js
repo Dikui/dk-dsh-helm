@@ -5,7 +5,9 @@ import path from 'node:path'
 
 import { parseTeamworkInput, matchesConfirmLine, USAGE } from '../src/host-input.js'
 import { parseAuditReport, parseRoleVerdict, buildRolePrompt, buildEvidencePackage } from '../src/host-text.js'
-import { apply as applyPolicy } from '../src/policy.js'
+import { roleFixture } from '../../../test/role-fixture.js'
+import { installRoles } from '../../runtime/src/index.js'
+import { ROLES } from '../index.js'
 
 test('new-run directives are standalone keywords and unsafe spellings fail', () => {
   const parsed = parseTeamworkInput(`skip --mode swe-light fix the thing
@@ -217,68 +219,6 @@ test('evidence package contains the exact command and exit status', () => {
   assert.match(text, /ISSUE-1/u)
 })
 
-function fakeTools(globals) {
-  const state = { definitions: globals.map(name => ({ name })), registered: [], restricted: [], guards: [] }
-  return {
-    state,
-    register(definition) {
-      state.registered.push(definition)
-      return { dispose() {} }
-    },
-    restrict({ deny }) {
-      state.restricted.push(deny)
-      return { dispose() {} }
-    },
-    guard(fn) {
-      state.guards.push(fn)
-      return { dispose() {} }
-    },
-    getAll() {
-      return state.definitions
-    },
-    definitions(agent) {
-      return agent === undefined ? state.definitions : state.definitions
-    },
-  }
-}
-
-function applyWith(role, tools) {
-  applyPolicy({ tools }, { role })
-  return tools
-}
-
-test('teamwork implementer policy allows writer tools only and guards the tool boundary', () => {
-  const globals = ['read', 'glob', 'grep', 'edit', 'write', 'bash', 'subagent', 'read_image', 'apply_patch', 'write_file', 'run_code']
-  const tools = fakeTools(globals)
-  applyWith('implementer', tools)
-  const deny = tools.state.restricted.at(-1)
-  assert.deepEqual(new Set(deny), new Set(['subagent', 'read_image', 'apply_patch', 'write_file']))
-  assert.equal(deny.includes('run_code'), false)
-  assert.equal(tools.state.registered.length, 0)
-
-  const guard = tools.state.guards.at(-1)
-  assert.equal(guard({ agent: { id: 'a' }, name: 'read' }), undefined)
-  assert.match(String(guard({ agent: { id: 'a' }, name: 'subagent' })), /not allowed for teamwork implementer/u)
-  assert.match(String(guard({ name: 'read' })), /require a calling agent/u)
-})
-
-test('teamwork reviewer policy has no shell or write tools', () => {
-  const globals = ['read', 'glob', 'grep', 'edit', 'write', 'bash', 'subagent', 'run_code']
-  const tools = fakeTools(globals)
-  applyWith('reviewer', tools)
-  const deny = tools.state.restricted.at(-1)
-  assert.deepEqual(new Set(deny), new Set(['edit', 'write', 'bash', 'subagent']))
-  const guard = tools.state.guards.at(-1)
-  assert.match(String(guard({ agent: { id: 'a' }, name: 'bash' })), /not allowed for teamwork reviewer/u)
-  assert.match(String(guard({ agent: { id: 'a' }, name: 'run_code' })), /not allowed for teamwork reviewer/u)
-})
-
-test('policy fails closed on an unknown role and missing service methods', () => {
-  const tools = fakeTools(['read'])
-  assert.throws(() => applyPolicy({ tools }, { role: 'intern' }), /config\.role must be one of/u)
-  assert.throws(() => applyPolicy({ tools: {} }, { role: 'implementer' }), /ctx\.tools service/u)
-})
-
 // ---- command-level behaviour with the real campaign state machine ----------
 
 import * as campaignModule from '../src/campaign.js'
@@ -330,8 +270,10 @@ function commandHarness({ responses, hangImplementerFirst = false, storageDomain
       resolveMaxDepth: () => 4,
       startActivation: async spec => {
         children.push(spec)
-        const preset = spec.agentPreset ?? ''
-        if (hangImplementerFirst && !hung && preset.endsWith('-implementer')) {
+        await fixture(spec)
+        assert.equal(spec.agentPreset, undefined, 'teamwork children are plain subagents, not agent presets')
+        const role = String(spec.label ?? '').replace(/^Teamwork /u, '')
+        if (hangImplementerFirst && !hung && role === 'implementer') {
           hung = true
           return {
             childId: spec.childId,
@@ -342,15 +284,15 @@ function commandHarness({ responses, hangImplementerFirst = false, storageDomain
             dispose: () => {},
           }
         }
-        const text = preset.endsWith('-implementer')
+        const text = role === 'implementer'
           ? 'CHANGED: implemented\nVERIFY: focused check\nOPEN: none'
-          : preset.endsWith('-auditor')
+          : role === 'auditor'
             ? 'VERDICT|pass|looks right\nPHASE A|pass\nPHASE B|pass\nPHASE C|pass'
             : 'VERDICT|pass|verified'
         return {
           childId: spec.childId,
           name: spec.childId,
-          result: Promise.resolve({ output: [{ type: 'text', text: responses?.[preset] ?? text }], stopReason: 'completed' }),
+          result: Promise.resolve({ output: [{ type: 'text', text: responses?.[role] ?? text }], stopReason: 'completed' }),
           dispose: () => {},
         }
       },
@@ -386,6 +328,9 @@ function commandHarness({ responses, hangImplementerFirst = false, storageDomain
       return campaignModule.createCampaign(...args)
     },
   }
+  const fixture = roleFixture(ctx)
+  // The real shared runtime installs the four Teamwork roles at Host apply.
+  installRoles(ctx, 'teamwork', ROLES)
   applyTeamworkCommand(ctx, {
     campaign,
     interview: interviewModule,

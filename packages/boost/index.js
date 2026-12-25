@@ -1,11 +1,22 @@
 import { runBoost } from './src/protocol.js';
-import { armReveal } from './src/reveal.js';
+import { armReveal, setupReveal } from './src/reveal.js';
 import { parseRequest, usage } from './src/request.js';
-import { runChild } from './src/child.js';
 import { collectEvidence } from './src/evidence.js';
+import { installRoles, runRole } from '../runtime/src/index.js';
 
 export const name = 'dk-boost-command';
 export const inject = ['commands', 'subagents', 'workingDirectory', 'fs', 'tools'];
+
+export const WORKER_TOOLS = Object.freeze(['read', 'glob', 'grep', 'edit', 'write', 'bash', 'pwsh']);
+export const REVIEWER_TOOLS = Object.freeze(['read', 'glob', 'grep', 'boost_reveal']);
+
+export const WORKER_PERSONA = `You are the primary execution worker (DeepCoder / DeepInvestigator) for one /boost task. Carry out the implementation or root-cause investigation directly in the provided working directory using only read, glob, grep, edit, write, and bash/pwsh. You have no delegation, messaging, session-history, web, scheduling, or goal tools; do not ask for them.
+
+Read the task and the relevant code before editing, keep changes focused (or stay read-only when the user asked solely for an investigation or diagnosis), and verify your work with the available tests or commands. Finish with a concise report of what you observed or changed, how you verified it, and any remaining uncertainty. The orchestrator seals this report until the independent reviewer locks its blind initial verdict.`;
+
+export const REVIEWER_PERSONA = `You are the independent blind reviewer for one /boost task. You have read-only workspace tools (read, glob, grep) plus boost_reveal. You have no write, edit, shell, session-history, messaging, web, or delegation tools.
+
+First, inspect the supplied evidence and any relevant workspace files, callers, or edge cases using read, glob, and grep so you try to falsify or break the solution independently before seeing the worker's claims. Next, call boost_reveal exactly once with your non-empty initial verdict. After the call succeeds, compare your blind findings against the predecessor worker report it returns. The first accepted verdict is locked, so do not call boost_reveal again. End your final review with an explicit line \`VERDICT: PASS\` (when verified and complete) or \`VERDICT: REVISE\` (when concrete defects or unaddressed gaps require an improvement pass).`;
 
 function summarizeCheck(check) {
   if (!check) return 'Acceptance command: none specified (codebase & blind-review verification)';
@@ -44,6 +55,10 @@ function buildImprovementAddendum(round1, evidence1) {
 }
 
 export function apply(ctx) {
+  installRoles(ctx, 'boost', {
+    worker: { tools: WORKER_TOOLS, persona: WORKER_PERSONA },
+    reviewer: { tools: REVIEWER_TOOLS, persona: REVIEWER_PERSONA, setup: setupReveal },
+  });
   const lifecycle = new AbortController(), busy = new Set(), pending = new Set();
   ctx.effect(() => async () => {
     lifecycle.abort(new Error('Boost unloaded'));
@@ -72,7 +87,7 @@ export function apply(ctx) {
       const target = await ctx.fs.resolve(cwd, { signal });
       if (busy.has(target.targetKey)) throw new Error('Another Boost run owns this workspace.');
       key = target.targetKey; busy.add(key);
-      const child = (role, prompt, arm) => track(runChild(ctx, { role, parent: agent, cwd, prompt, signal, arm }));
+      const child = (role, prompt, arm) => track(runRole(ctx, { workflow: 'boost', role, parent: agent, cwd, prompt, signal, arm }));
       const shellTool = parentToolAvailable(ctx, 'bash', agent) ? 'bash' : parentToolAvailable(ctx, 'pwsh', agent) ? 'pwsh' : undefined;
       if (spec.command && !shellTool) throw new Error('Parent preset must allow the native bash or pwsh tool to run @check.');
       if (!parentToolAvailable(ctx, 'read', agent)) throw new Error('Parent preset must allow the native read tool.');

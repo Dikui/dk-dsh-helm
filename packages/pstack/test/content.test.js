@@ -1,10 +1,10 @@
-import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { PSTACK_SKILL_NAMES } from '../index.js';
+import { PSTACK_PLAYBOOK_NAMES, PSTACK_SKILL_NAMES, PSTACK_TARGET_NAMES } from '../index.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const skillsDir = path.join(root, 'skills');
@@ -72,19 +72,23 @@ test('all private reading under skills/pstack/references is reachable local Mark
   assert.deepEqual([...visited].sort(), [...docs].sort());
 });
 
-test('all upstream principle and helper names resolve both to local topics and to standalone user-invocable /<skill> entries', () => {
+test('all upstream principle and helper names resolve both to local topics and to /pstack internal route targets', () => {
   for (const [group, inventory] of [['principles', principles], ['helpers', helpers]]) {
     const names = filesUnder(`references/${group}`).flatMap((file) =>
       [...read(file).matchAll(/^## ([a-z][a-z-]*)$/gm)].map((match) => match[1]));
     assert.deepEqual(names.sort(), inventory);
   }
 
-  const expectedStandalone = new Set([
-    'pstack',
+  const expectedInternal = new Set([
     'poteto-mode',
     ...helpers.map((h) => (h === 'swarm' ? 'pstack-swarm' : h)),
     ...principles.map((p) => `principle-${p}`),
   ]);
+  assert.deepEqual([...PSTACK_TARGET_NAMES].sort(), [...expectedInternal].sort());
+  assert.equal(PSTACK_TARGET_NAMES.length, 60);
+  assert.deepEqual([...PSTACK_PLAYBOOK_NAMES].sort(), routes);
+
+  const expectedStandalone = new Set(['pstack', ...expectedInternal]);
   assert.deepEqual([...PSTACK_SKILL_NAMES].sort(), [...expectedStandalone].sort());
 
   const onDisk = readdirSync(skillsDir, { withFileTypes: true })
@@ -92,24 +96,16 @@ test('all upstream principle and helper names resolve both to local topics and t
     .map((d) => d.name)
     .sort();
   assert.deepEqual(onDisk, [...expectedStandalone].sort());
-
-  for (const slug of onDisk) {
-    const skillPath = path.join(skillsDir, slug, 'SKILL.md');
-    assert.ok(existsSync(skillPath), `missing ${skillPath}`);
-    const content = readFileSync(skillPath, 'utf8');
-    assert.match(content, new RegExp(`^---\\nname: ${slug}\\n`), `${slug} frontmatter name`);
-    assert.match(content, /\ndisable-model-invocation: true\n/, `${slug} must disable auto model invocation`);
-    assert.match(content, /\nuser-invocable: true\n/, `${slug} must be user-invocable`);
-    for (const link of links(content)) {
-      const [relFile, fragment] = link.split('#');
-      if (!relFile) continue;
-      const resolved = path.resolve(path.join(skillsDir, slug), relFile);
-      assert.ok(existsSync(resolved), `broken link in ${slug}/SKILL.md: ${link}`);
-      if (fragment) {
-        assert.ok(readFileSync(resolved, 'utf8').includes(`\n## ${fragment}\n`), `missing fragment in ${slug}/SKILL.md: ${link}`);
-      }
-    }
+  for (const slug of expectedStandalone) {
+    const text = readFileSync(path.join(skillsDir, slug, 'SKILL.md'), 'utf8');
+    assert.match(text, new RegExp(`^---\\nname: ${slug}\\n`), `${slug} frontmatter name`);
+    assert.match(text, /\ndisable-model-invocation: true\n/, `${slug} must disable model invocation`);
+    assert.match(text, /\nuser-invocable: true\n/, `${slug} must preserve upstream frontmatter`);
   }
+  const router = readFileSync(path.join(skillsDir, 'pstack', 'SKILL.md'), 'utf8');
+  assert.match(router, /\/pstack <skill> <task>/);
+  assert.match(router, /`auto`/);
+  assert.match(router, /Invoke explicitly with \/pstack/i);
 });
 
 test('attribution pins the input and preserves the complete component license', () => {

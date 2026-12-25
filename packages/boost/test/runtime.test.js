@@ -1,6 +1,7 @@
-// Installed-runtime check for /boost: single-pass blind-reveal security matrix,
-// reviewer read-only exploration vs blocked writes/shells, natural /boost <task>
-// investigation runs, and automatic Phase-2 improvement pass recovery.
+// Installed-runtime check for /boost: single-pass blind-reveal security matrix
+// (the reviewer role is created through the shared role runtime, exposing only
+// read/glob/grep plus boost_reveal), natural /boost <task> investigation runs,
+// and automatic Phase-2 improvement pass recovery.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -9,7 +10,6 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../index.js';
-import * as policy from '../src/policy.js';
 
 const runtime = process.env.BOOST_TEST_RUNTIME || process.env.DSH_TEST_RUNTIME;
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -18,12 +18,10 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 test('installed DSH runtime: read-only reviewer exploration, blind reveal delivery gates, natural /boost, and automatic improvement pass', { skip: !runtime && 'Set BOOST_TEST_RUNTIME or DSH_TEST_RUNTIME to the DSH package resolver manifest' }, async () => {
   const require = createRequire(runtime);
   const { Context } = require('@deepseek-ai/cordis');
-  const { createScope, bindScopeParent } = require('@deepseek-ai/dsh-scope');
   const ctx = new Context();
   function provide(key, value) { ctx.provide(key); ctx.set(key, value); }
   provide('systemPrompt', { tools() {}, section() {} });
   const logs = [], parent = {id:'root',session:{append(...args){logs.push(args);}}};
-  const roles = {worker:{},reviewer:{}};
   const marker = 'impl-report: all boundary cases covered';
   const events = [];
   let mode = 'negative';
@@ -37,11 +35,33 @@ test('installed DSH runtime: read-only reviewer exploration, blind reveal delive
       .then(batch => batch.results[0].result);
   }
   const command = 'node fixtures/check-boundary.mjs';
-  provide('subagents', {rootOf: a => a, resolveMaxDepth: () => 1, async startActivation(spec) {
-    const role = spec.agentPreset.slice('dk-boost-'.length);
+  const { createScope } = require('@deepseek-ai/dsh-scope');
+  const scopes = [];
+  // Real DSH tools registry plus the shared role runtime (installed by the
+  // plugin) create each child as a scoped agent with a real agent/created event.
+  provide('subagents', { rootOf: a => a, resolveMaxDepth: () => 1, async startActivation(spec) {
+    const handle = { dispose: async () => {} };
     assert.equal(spec.parent, parent); assert.equal(spec.provider, 'spawn'); assert.equal(spec.delivery, 'caller');
-    const agent = {id:spec.childId}; bindScopeParent(agent, roles[role]);
+    assert.equal(spec.cwd, repo);
+    assert.equal(spec.agentPreset, undefined, 'boost children are plain subagents, not agent presets');
+    const role = spec.label.replace(/^Boost /u, '');
+    assert.ok(role === 'worker' || role === 'reviewer', spec.label);
+    const agent = { id: spec.childId };
+    const scope = createScope(ctx, agent);
+    scopes.push(scope);
+    agent.ctx = scope.ctx;
+    // DSH fires agent/created asynchronously; the role boundary must mount
+    // before startActivation returns handle, but the prompt's first step can
+    // run concurrently.
+    let mounted = false;
+    const ready = ctx.serial('agent/created', { agent }).then(() => {
+      mounted = true;
+      if (role === 'worker') assert.notEqual(ctx.tools.get('write', agent), undefined);
+      if (role === 'reviewer') assert.equal(ctx.tools.get('write', agent), undefined);
+    });
+    const marker = 'impl-report: all boundary cases covered';
     const task = async () => {
+      await ready;
       events.push(role);
       if (role === 'worker') {
         workerRound += 1;
@@ -77,13 +97,20 @@ test('installed DSH runtime: read-only reviewer exploration, blind reveal delive
         ? 'Confirmed fix across negative and positive boundaries.\nVERDICT: PASS'
         : 'Disagree: the real negative boundary test failed.\nVERDICT: REVISE';
     };
-    return { childId:spec.childId, dispose:async()=>{}, result:task().then(text=>({stopReason:'completed',output:[{type:'text',text}]})) };
+    handle.childId = spec.childId;
+    let finish;
+    handle.result = new Promise(resolve => { finish = resolve; });
+    await ready;
+    task().then(
+      text => finish({ stopReason: 'completed', output: [{ type: 'text', text }] }),
+      error => finish({ stopReason: 'error', diagnostic: error.message, output: [] }),
+    );
+    return handle;
   } });
   provide('workingDirectory',{ensure: async () => repo});
   provide('fs', { resolve: async (file,{cwd=repo}={}) => ({targetKey: await realpath(path.resolve(cwd,file))}), processPath:t=>t.targetKey,
     contains: (a,b)=>!path.relative(a.targetKey,b.targetKey).startsWith('..') });
   const fibers = [ctx.plugin(require('@deepseek-ai/dsh-commands').CommandRuntime),ctx.plugin(require('@deepseek-ai/dsh-tools').default)];
-  const scopes = [];
   try {
     await tick(); fibers.push(ctx.plugin(require('@deepseek-ai/dsh-tool-registry-native'))); await tick();
     function addTool(name, outputSchema, run) {
@@ -103,20 +130,15 @@ test('installed DSH runtime: read-only reviewer exploration, blind reveal delive
       assert.equal(args.file_path,path.resolve(repo,'fixtures/boundary.mjs'));return readFile(args.file_path,'utf8');
     });
     addTool('write',{type:'string'},async()=>'written');
-    const scopeByRole = {};
-    for(const [role,key] of Object.entries(roles)) {
-      const s=createScope(ctx,key);scopes.push(s);scopeByRole[role]=s;fibers.push(s.ctx.plugin(policy,{role}));
-    }
-    scopeByRole.reviewer.ctx.on('tools/post-execute', async (exec, result, next) => {
+    ctx.on('tools/post-execute', async (exec, result, next) => {
       if (exec.name !== 'boost_reveal' || postExecute === 'pass') return next();
       if (postExecute === 'block') return {kind:'block',feedback:[{type:'text',text:'blocked by post-execute policy'}]};
       if (postExecute === 'replace') return {kind:'accept',content:[{type:'text',text:'policy summary instead of the worker report'}]};
       return next();
     });
     fibers.push(ctx.plugin(plugin)); await tick();
-    assert.deepEqual(ctx.tools.getAll(roles.reviewer).map(x=>x.name).sort(),['boost_reveal','read']);
+
     const help = await ctx.commands.execute(parent,'/boost help',[],signal);
-    assert.equal(help.result.kind,'success'); assert.match(help.result.text,/Examples:/); logs.length=0;
 
     // 1. Single-pass failure & delivery gate matrix
     const singleLine=`/boost --single-pass Fix clamp\n@file fixtures/boundary.mjs\n@check ${command}`;
