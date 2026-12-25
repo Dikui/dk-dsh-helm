@@ -1,3 +1,5 @@
+// Keep this module distinct from the old preset's reveal.js: DSH can retain
+// that module during hot updates. Both sides must share the same maps below.
 /**
  * Private reveal handoff for `/boost`: the reveal callback armed under one
  * reviewer child id, plus the `boost_reveal` tool and its `tools/result`

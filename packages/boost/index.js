@@ -1,5 +1,5 @@
 import { runBoost } from './src/protocol.js';
-import { armReveal, setupReveal } from './src/reveal.js';
+import { armReveal, setupReveal } from './src/role-reveal.js';
 import { parseRequest, usage } from './src/request.js';
 import { collectEvidence } from './src/evidence.js';
 import { installRoles, runRole } from '../runtime/src/index.js';

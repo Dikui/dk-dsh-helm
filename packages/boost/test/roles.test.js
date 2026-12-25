@@ -1,14 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import * as host from '../index.js'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-import { armReveal, revealPredecessor, observeRevealResult, createRevealTool, setupReveal, BoostRevealError } from '../src/reveal.js'
+import { armReveal, revealPredecessor, observeRevealResult, createRevealTool, setupReveal, BoostRevealError } from '../src/role-reveal.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const patch = await readFile(join(here, '..', 'cordis.patch.yml'), 'utf8')
+
+test('Boost loads when DSH retains the 0.0.28 preset reveal module', () => {
+  // Use a fresh module graph: the host imported above is already cached.
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { registerHooks } from 'node:module'
+    const legacy = new URL('./src/reveal.js', import.meta.url).href
+    registerHooks({ resolve(specifier, context, next) {
+      if (specifier.startsWith('.') && new URL(specifier, context.parentURL).href === legacy) {
+        return { shortCircuit: true, url: 'data:text/javascript,export function armReveal(){}' }
+      }
+      return next(specifier, context)
+    } })
+    await import('./index.js')
+  `], { cwd: join(here, '..') })
+})
 
 let sequence = 0
 function agentKey(label) {
