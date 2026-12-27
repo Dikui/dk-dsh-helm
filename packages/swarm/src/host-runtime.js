@@ -64,7 +64,7 @@ function isQuotaFailure(failureValue) {
  * Extract the provider failure code when it specifically means an exhausted
  * balance. Rate limits stay on the bounded retry/pause path; only an account
  * or route quota is eligible for a one-time fallback switch.
- * @param {unknown} failureValue - `agent/request-error` failure payload.
+ * @param {unknown} failureValue - failure payload from a request error or finish event.
  * @returns {'QUOTA' | 'ACCOUNT_QUOTA' | null} exhaustion kind, or null.
  */
 function quotaFailureKind(failureValue) {
@@ -126,7 +126,7 @@ export class SwarmHost {
     this.sendsInFlight = new Map();
     this.quotaFailures = new Map();
     // Member session id -> in-progress fallback switch. One switch per member:
-    // duplicate request-error retries are suppressed instead of claiming twice.
+    // duplicate failure retries are suppressed instead of claiming twice.
     this.switching = new Map();
     this.switchContinuationTimeoutMs = SWITCH_CONTINUATION_TIMEOUT_MS;
     this.activated = new Set();
@@ -249,6 +249,7 @@ export class SwarmHost {
     on('agent/pre-step', (payload, next) => this.preStep(payload, next));
     on('agent/turn-stopping', (payload) => this.turnStopping(payload));
     on('agent/request-error', (payload, next) => this.requestError(payload, next));
+    on('agent/request-finish', (payload, next) => this.requestFinish(payload, next));
     on('agent/disposed', (payload) => this.agentDisposed(payload));
     on('tools/result', (exec, result) => this.observeToolResult(exec, result));
   }
@@ -341,6 +342,23 @@ export class SwarmHost {
   }
 
   async requestError(payload, next) {
+    return this.handleRequestFailure(payload, next, 'request-error');
+  }
+
+  async requestFinish(payload, next) {
+    const reason = payload?.reason;
+    if (reason?.kind !== 'error' && reason?.kind !== 'aborted') return next();
+    return this.handleRequestFailure(
+      { agent: payload?.agent, failure: reason.failure, signal: payload?.signal },
+      next,
+      'request-finish',
+    );
+  }
+
+  async handleRequestFailure(payload, next, eventName) {
+    // A cancelled request is already settled. Do not count quota failures,
+    // pause the member, switch its route, or schedule another continuation.
+    if (payload?.signal?.aborted === true) return next();
     let stopRetry = false;
     try {
       if (isQuotaFailure(payload?.failure)) {
@@ -387,7 +405,7 @@ export class SwarmHost {
         }
       }
     } catch (error) {
-      this.log('warn', 'request-error guard failed', error);
+      this.log('warn', `${eventName} guard failed`, error);
     }
     // Exactly once. A failed next() must propagate to the host, not be retried.
     const action = await next();

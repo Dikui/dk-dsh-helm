@@ -107,6 +107,7 @@ function makeRuntime({ rootSession, llm, account } = {}) {
   const selected = [];
   const actions = [];
   const llmCalls = [];
+  const events = [];
 
   const resolvedLlm = llm ?? {
     async resolveCallConfig(route) {
@@ -126,7 +127,10 @@ function makeRuntime({ rootSession, llm, account } = {}) {
     },
     tools: { register: () => () => {} },
     commands: { register: () => () => {} },
-    on: () => () => {},
+    on(name, handler) {
+      events.push({ name, handler });
+      return () => {};
+    },
     get(key) {
       if (key === 'llm') return resolvedLlm;
       if (key === 'deepseekAccount') return account ?? null;
@@ -169,7 +173,7 @@ function makeRuntime({ rootSession, llm, account } = {}) {
     return originalAct(rootId, actorId, action);
   };
 
-  return { root, agents, ctx, store, state, host, spawns, sends, selected, actions, llmCalls };
+  return { root, agents, ctx, store, state, host, spawns, sends, selected, actions, llmCalls, events };
 }
 
 async function setup(options = {}) {
@@ -557,4 +561,186 @@ test('rate-limit errors keep the existing bounded threshold and never switch rou
   assert.equal(rt.state.member('root', rt.sessionId).status, 'paused');
   assert.equal(rt.actions.some((action) => action.type === 'consumeFallback'), false);
   assert.equal(rt.selections.length, 0);
+});
+
+test('request-finish passes every non-failure reason through exactly once', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-finish')?.handler;
+  assert.equal(typeof handler, 'function', 'the 0.4 request-finish listener is registered');
+  assert.equal(typeof rt.events.find((event) => event.name === 'agent/request-error')?.handler, 'function',
+    'the legacy request-error listener remains registered');
+  const actionsBefore = rt.actions.length;
+  let nextCalls = 0;
+  for (const reason of [
+    { kind: 'stop' },
+    { kind: 'tool-calls' },
+    { kind: 'max-tokens', maxTokens: 4096 },
+    { kind: 'stop', failure: quotaFailure('QUOTA') },
+  ]) {
+    const result = await handler(
+      { agent: rt.agent, config: { provider: CHAT.provider, model: CHAT.model }, reason },
+      async () => {
+        nextCalls += 1;
+        return undefined;
+      },
+    );
+    assert.equal(result, undefined);
+  }
+  assert.equal(nextCalls, 4, 'successful finishes are delegated without being retried by Helm');
+  assert.deepEqual(rt.selections, []);
+  assert.equal(rt.actions.length, actionsBefore, 'success never consumes the fallback or pauses the member');
+  assert.equal(rt.host.quotaFailures.size, 0, 'success never increments the failure threshold');
+});
+
+test('request-finish switches on an exhausted account failure and ignores successful attempts', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-finish')?.handler;
+  let nextCalls = 0;
+  const successNext = async () => {
+    nextCalls += 1;
+    return undefined;
+  };
+  const retryNext = async () => {
+    nextCalls += 1;
+    return { kind: 'retry' };
+  };
+  const payload = (reason) => ({
+    agent: rt.agent,
+    config: { provider: CHAT.provider, model: CHAT.model },
+    signal: new AbortController().signal,
+    reason,
+  });
+  assert.equal(await handler(payload({ kind: 'stop' }), successNext), undefined);
+  assert.equal(nextCalls, 1);
+  assert.deepEqual(rt.selections, [], 'the successful attempt leaves the route alone');
+  assert.equal(await handler(payload({ kind: 'aborted', failure: quotaFailure('ACCOUNT_QUOTA') }), retryNext), undefined);
+  assert.equal(nextCalls, 2, 'next is called exactly once for the failed attempt');
+  assert.deepEqual(rt.selections, [BACKUP], 'the exhausted quota switches to the approved fallback');
+  assert.equal(rt.member.fallbackRoute, null, 'the fallback is consumed exactly once');
+  assert.deepEqual(rt.member.modelRoute, BACKUP);
+  const consume = rt.actions.find((action) => action.type === 'consumeFallback');
+  assert.deepEqual(consume.expect, CHAT);
+  assert.equal(await handler(payload({ kind: 'stop' }), successNext), undefined);
+  assert.equal(nextCalls, 3);
+  assert.deepEqual(rt.selections, [BACKUP], 'another successful finish does not switch again');
+  rt.idle.resolve();
+  await waitFor(() => rt.sends.length === 1, 'continuation send');
+  assert.equal(rt.sends[0].targetId, rt.sessionId);
+});
+
+test('request-finish applies the bounded threshold to error and aborted failures only', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-finish')?.handler;
+  const failure = { status: 429, message: 'rate limited' };
+  let nextCalls = 0;
+  const successNext = async () => {
+    nextCalls += 1;
+    return undefined;
+  };
+  const retryNext = async () => {
+    nextCalls += 1;
+    return { kind: 'retry' };
+  };
+  const payload = (reason) => ({ agent: rt.agent, signal: new AbortController().signal, reason });
+  assert.deepEqual(await handler(payload({ kind: 'error', failure }), retryNext), { kind: 'retry' });
+  assert.equal(await handler(payload({ kind: 'stop' }), successNext), undefined);
+  assert.deepEqual(await handler(payload({ kind: 'aborted', failure }), retryNext), { kind: 'retry' });
+  assert.equal(await handler(payload({ kind: 'max-tokens' }), successNext), undefined);
+  assert.equal(rt.state.member('root', rt.sessionId).status, 'active');
+  assert.equal(await handler(payload({ kind: 'error', failure }), retryNext), undefined);
+  assert.equal(nextCalls, 5, 'each finish delegates once, including the suppressed retries');
+  assert.equal(rt.state.member('root', rt.sessionId).status, 'paused');
+  assert.deepEqual(rt.selections, []);
+  assert.equal(rt.actions.some((action) => action.type === 'consumeFallback'), false);
+});
+
+test('request-finish ignores quota failures from an already-aborted request', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-finish')?.handler;
+  const controller = new AbortController();
+  controller.abort();
+  const actionsBefore = rt.actions.length;
+  let nextCalls = 0;
+  const next = async () => {
+    nextCalls += 1;
+    return { kind: 'retry' };
+  };
+  const payload = (reason) => ({
+    agent: rt.agent,
+    config: { provider: CHAT.provider, model: CHAT.model },
+    signal: controller.signal,
+    reason,
+  });
+  assert.deepEqual(
+    await handler(payload({ kind: 'aborted', failure: quotaFailure('ACCOUNT_QUOTA') }), next),
+    { kind: 'retry' },
+  );
+  assert.deepEqual(
+    await handler(payload({ kind: 'error', failure: { status: 429, message: 'rate limited' } }), next),
+    { kind: 'retry' },
+  );
+  assert.equal(nextCalls, 2, 'each cancelled finish delegates to next exactly once');
+  assert.equal(rt.actions.length, actionsBefore, 'cancellation never consumes a fallback or pauses');
+  assert.deepEqual(rt.selections, [], 'cancellation never switches the live model');
+  assert.equal(rt.host.quotaFailures.size, 0, 'cancellation never increments failure counts');
+  assert.equal(rt.member.status, 'active');
+});
+
+test('legacy request-error ignores quota failures from an already-aborted request', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-error')?.handler;
+  const controller = new AbortController();
+  controller.abort();
+  const actionsBefore = rt.actions.length;
+  let nextCalls = 0;
+  const next = async () => {
+    nextCalls += 1;
+    return { kind: 'retry' };
+  };
+  for (const failure of [quotaFailure('ACCOUNT_QUOTA'), { status: 429, message: 'rate limited' }]) {
+    assert.deepEqual(
+      await handler({ agent: rt.agent, provider: CHAT.provider, failure, signal: controller.signal }, next),
+      { kind: 'retry' },
+    );
+  }
+  assert.equal(nextCalls, 2, 'each cancelled error delegates to next exactly once');
+  assert.equal(rt.actions.length, actionsBefore, 'cancellation never consumes a fallback or pauses');
+  assert.deepEqual(rt.selections, [], 'cancellation never switches the live model');
+  assert.equal(rt.host.quotaFailures.size, 0, 'cancellation never increments failure counts');
+  assert.equal(rt.member.status, 'active');
+});
+
+test('the legacy request-error listener keeps switching and suppressing retries', async (t) => {
+  const rt = await setup({ rootSession: sessionWithPolicy({ policy: [CHAT, BACKUP] }) });
+  t.after(() => rt.host.close());
+  rt.host.installEvents();
+  const handler = rt.events.find((event) => event.name === 'agent/request-error')?.handler;
+  assert.equal(typeof handler, 'function');
+  let nextCalls = 0;
+  const result = await handler(
+    {
+      agent: rt.agent,
+      provider: CHAT.provider,
+      failure: quotaFailure('ACCOUNT_QUOTA'),
+      signal: new AbortController().signal,
+    },
+    async () => {
+      nextCalls += 1;
+      return { kind: 'retry' };
+    },
+  );
+  assert.equal(result, undefined);
+  assert.equal(nextCalls, 1);
+  assert.deepEqual(rt.selections, [BACKUP]);
+  assert.equal(rt.member.fallbackRoute, null);
 });

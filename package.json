@@ -1,12 +1,12 @@
 {
   "name": "dk-dsh-helm",
-  "version": "0.0.30",
+  "version": "0.0.31",
   "private": true,
   "description": "Helm bundles Boost, Swarm, Pstack and Teamwork for DeepSeek Harness.",
   "type": "module",
   "license": "UNLICENSED",
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.3.0-rc.1 || 0.4.0-rc.1"
   },
   "main": "./packages/swarm/index.js",
   "icon": "./icon.svg",
