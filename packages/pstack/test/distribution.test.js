@@ -58,7 +58,7 @@ test('the Helm tarball ships the /pstack command entry and 60 internal skill doc
   assert.ok(Array.isArray(manifest.dsh.bundle.patch) && manifest.dsh.bundle.patch.includes(patch), `missing Pstack patch: ${patch}`)
 
   const runtime = process.env.DSH_TEST_RUNTIME
-  await t.test('installed DSH exposes no Pstack skill and routes only through the packed /pstack command from a separate consumer workspace', {
+  await t.test('the bundle exposes no standalone skills and /pstack uses packaged resources even with a same-name project skill', {
     skip: !runtime && 'Set DSH_TEST_RUNTIME to the installed resolver manifest',
   }, async () => {
     const require = createRequire(runtime)
@@ -87,12 +87,17 @@ test('the Helm tarball ships the /pstack command entry and 60 internal skill doc
         options: {},
         followup() {},
       }
-      const lookup = { cwd: workspace, scope: agent }
+      const emptyWorkspace = join(temp, 'empty-consumer')
+      mkdirSync(emptyWorkspace)
+      const lookup = { cwd: emptyWorkspace, scope: agent }
       const candidates = await ctx.skills.list(lookup)
       assert.deepEqual(candidates.map(s => s.name).sort(), [], 'the bundle registers no Pstack skill')
       for (const name of ['pstack', 'arena', 'poteto-mode', 'setup-pstack', 'principle-prove-it-works']) {
         assert.equal(await ctx.skills.get(name, lookup), undefined, `${name} must not resolve as a standalone skill`)
       }
+      const project = { cwd: workspace, scope: agent }
+      assert.deepEqual((await ctx.skills.list(project)).map(s => s.name), ['pstack'])
+      assert.equal((await ctx.skills.get('pstack', project)).content, 'This is not the packaged entry.')
       const commands = ctx.commands.list(agent).map(c => c.name)
       assert.deepEqual(commands.filter(name => PSTACK_SKILL_NAMES.has(name) || name === 'pstack'), ['pstack'])
 
@@ -111,6 +116,7 @@ test('the Helm tarball ships the /pstack command entry and 60 internal skill doc
       assert.equal(queued.length, 2)
       assert.match(queued[1].content[0].text, /<skill_content name="pstack">/)
       assert.match(queued[1].content[0].text, /## Pick a playbook/)
+      assert.doesNotMatch(queued[1].content[0].text, /This is not the packaged entry\./)
       for (const name of pstackPlaybooks) {
         assert.match(queued[1].content[0].text, new RegExp(`references/playbooks/${name}\\.md`), name)
       }
